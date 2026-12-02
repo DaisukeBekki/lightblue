@@ -79,6 +79,7 @@ data Status = Status
   {failedlst :: [(A.Context,ATerm,AType)], -- ^ Once wani failed to @typecheck@, wani add the tuple to this list
    deduceNgLst :: [(A.Context,AType)], -- ^ Once wani failed to @deduce@, wani add the pair to this list
    usedDisJoint :: [ATerm],
+   usedEnum :: [ATerm],
    usedMaxDepth ::Depth, 
    allProof :: Bool -- | 'False': Stop searching remaining subgoalsets once a valid proof is found. / 'True': Search all subgoalsets and aggregate all proofs. Set to 'True' at the top level to support anaphora resolution (#134). Delegation to child subgoals is controlled via 'AllProofPolicy' (#293). subgoals with terms use 'OneProof' (#301).
   }deriving (Show,Eq)
@@ -96,7 +97,8 @@ data Setting = Setting
    oracleThreshold :: Float,
    enableNegativeOracle :: Bool,
    enableEq :: Bool,
-   enableConcurrent :: Bool
+   enableConcurrent :: Bool,
+   enableEnum :: Bool
    } -- deriving (Show,Eq)
 
 data Result = Result
@@ -110,13 +112,13 @@ mergeResult rs1 rs2 =
 
 mergeStatus :: Status -> Status -> Status
 mergeStatus st1 st2 =
-  Status {failedlst = L.nub(concatMap failedlst [st1,st2]),usedMaxDepth = maximum (map usedMaxDepth [st1,st2]),deduceNgLst=L.nub(concatMap deduceNgLst [st1,st2]),usedDisJoint=L.nub(concatMap usedDisJoint[st1,st2]),allProof = (allProof st1) || (allProof st2)}
+  Status {failedlst = L.nub(concatMap failedlst [st1,st2]),usedMaxDepth = maximum (map usedMaxDepth [st1,st2]),deduceNgLst=L.nub(concatMap deduceNgLst [st1,st2]),usedDisJoint=L.nub(concatMap usedDisJoint[st1,st2]),usedEnum=L.nub(concatMap usedEnum[st1,st2]),allProof = (allProof st1) || (allProof st2)}
 
 statusDef :: Status
-statusDef = Status{failedlst=[],usedMaxDepth = 0,deduceNgLst=[],usedDisJoint=[],allProof = True} -- #285
+statusDef = Status{failedlst=[],usedMaxDepth = 0,deduceNgLst=[],usedDisJoint=[],usedEnum=[],allProof = True} -- #285
 
 settingDef :: Setting
-settingDef = Setting{mode = Plain,falsum = True,maxdepth = 9,maxtime = 100000,debug = 0,sStatus = statusDef,ruleConHojo = "sub",oracle=M.Nothing,oracleThreshold=0.5,enableNegativeOracle=False,enableEq=True,enableConcurrent=False}
+settingDef = Setting{mode = Plain,falsum = True,maxdepth = 9,maxtime = 100000,debug = 0,sStatus = statusDef,ruleConHojo = "sub",oracle=M.Nothing,oracleThreshold=0.5,enableNegativeOracle=False,enableEq=True,enableConcurrent=False,enableEnum = True}
 
 resultDef :: Result
 resultDef = Result{trees = [],errMsg = "",rStatus = statusDef}

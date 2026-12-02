@@ -190,7 +190,7 @@ forwardContext eqEnabled sig var =
                 in  sigmaForwarded ++ varForwarded
               )
               context'
-              (L.tails  context'))
+              (L.tails  context')) 
         eqEnabled' = eqEnabled && (or $ map (containEq. A.typefromAJudgment . A.downSide') varsigmaForwarded)
         trees =   
           let eqIntroTree = UDT.Tree QT.Var (A.AJudgment sig var (A.Conclusion $DdB.Con "forwardEqIntro") eqIntro) []
