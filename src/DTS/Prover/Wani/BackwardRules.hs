@@ -689,27 +689,18 @@ pairMembers 1 term = [term]
 pairMembers num (A.ArrowPair f t) = f : pairMembers (num - 1) t
 pairMembers num term = A.ArrowProj A.ArrowFst term : pairMembers (num - 1) (A.ArrowProj A.ArrowSnd term)
 
--- | When the pair ends early in a term that is not forwarded (e.g. a case),
--- keep the rest of the Σ whole: its projections would have no rule.
+-- | When the pair ends early, its last member proves the rest of the Σ whole:
+-- projections of some terms (e.g. a case) have no rule.
 regroupSigma :: [A.Arrowterm] -> A.Arrowterm -> A.Arrowterm -> ([A.Arrowterm],A.Arrowterm)
 regroupSigma for lat term =
   let given = pairCount term + 1
       folded = length for + 1 - given
-  in if given > 1 && folded > 0 && not (splitsIntoForwarded (pairTail term))
+  in if given > 1 && folded > 0
        then (drop folded for, A.ArrowSigma' (take folded for) lat)
        else (for,lat)
   where
     pairCount (A.ArrowPair _ t) = 1 + pairCount t
     pairCount _ = 0
-    pairTail (A.ArrowPair _ t) = pairTail t
-    pairTail t = t
-    splitsIntoForwarded t = case t of
-      A.Conclusion (DdB.Var _) -> True
-      A.Conclusion (DdB.Con _) -> True
-      A.ArrowProj _ t' -> splitsIntoForwarded t'
-      -- f : (Π x:A) Σ... is forwarded as λx.π1(f x) and λx.π2(f x), which piElim matches
-      A.ArrowApp f _ -> splitsIntoForwarded f
-      _ -> False
 
 
 -- | sigmaForm
