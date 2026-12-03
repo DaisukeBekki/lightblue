@@ -425,8 +425,9 @@ canBeSame lim a (  Conclusion (DdB.Var anum))  =
     ArrowEq _ _ _ -> False
     _ -> True
   -- anum <= lim
+-- con lists the innermost binder first: the body is under all of them, the last under none.
 canBeSame lim (  ArrowSigma' con a) (  ArrowSigma' con' a') =
-  all (\(num,(s,t)) -> canBeSame (lim+num) s t) (zip [0..] (zip (a:con) (a':con')))
+  all (\(num,(s,t)) -> canBeSame (lim+num) s t) (zip [length con, length con - 1 ..] (zip (a:con) (a':con')))
 canBeSame lim (  ArrowApp a1 a2) (  ArrowApp a1' a2')=
    canBeSame lim a1 a1' && canBeSame lim a2 a2'
 canBeSame lim (  ArrowProj s a) (  ArrowProj s' a') =
@@ -438,9 +439,9 @@ canBeSame lim ( ArrowProj _ _) a =
   -- anum <= lim
 canBeSame lim (  ArrowPair a1 a2) (  ArrowPair a1' a2')=
   canBeSame lim a1 a1' && canBeSame lim a2 a2'
-canBeSame lim (  ArrowLam a) (  ArrowLam a') = canBeSame lim a a'
+canBeSame lim (  ArrowLam a) (  ArrowLam a') = canBeSame (lim+1) a a'
 canBeSame lim (  Arrow con a) (  Arrow con' a') =
-   all (\(num,(s,t)) -> canBeSame (lim+num) s t) (zip [0..] (zip (a:con) (a':con')))
+   all (\(num,(s,t)) -> canBeSame (lim+num) s t) (zip [length con, length con - 1 ..] (zip (a:con) (a':con')))
 canBeSame lim (  ArrowEq a b t) (  ArrowEq a' b' t') =
   canBeSame lim a a' && canBeSame lim b b' && canBeSame lim t t'
 canBeSame lim (ArrowDisj a b) (ArrowDisj a' b') = canBeSame lim a a' && canBeSame lim b b'
