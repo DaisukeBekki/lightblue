@@ -1151,7 +1151,7 @@ disjElim goal setting =
           termsInProofTerm = let -- [b,a,f] for (f(a))(b)
             maybeTermsInUnpackTerm appTerm =
                 case appTerm of 
-                  A.ArrowUnpack l p m n -> [p,l,m,n]
+                  A.ArrowUnpack p l m n -> [p,l,m,n]
                   f -> [f]
             in maybe [] maybeTermsInUnpackTerm maybeTerm
           termIsNotUnpackType = (length termsInProofTerm == 1) -- When termsInProofTerm is a list with one element, the term is not appType
