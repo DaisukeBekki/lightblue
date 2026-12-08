@@ -29,6 +29,7 @@ module DTS.Prover.Wani.Arrowterm
   typefromAJudgment,
   shiftIndices,
   arrowSubst,
+  subTermTypes,
   arrowSubstShifted,
   subTermTypes,
   partialSubstSetaTerm,
@@ -312,6 +313,13 @@ subst preterm l i =
       DdB.Unpack a b c d -> DdB.Unpack (subst a l i) (subst b l i) (subst c l i) (subst d l i)
       others -> others
 
+partialSubstSetaTerm :: Arrowterm -- ^ origin
+  -> Arrowterm -- ^ 代入内容
+  -> Arrowterm -- ^ 代入先
+  -> [Arrowterm]
+partialSubstSetaTerm term i m=
+  map dt2Arrow $ partialSubstSet (arrow2DT term) (arrow2DT i) (arrow2DT m)
+
 -- | Like `subst`, but `l` is shifted by `d` plus the number of binders above each occurrence of `i`, where `i` must be closed.
 -- Shifting `l` down by a negative `d` beforehand would merge the variables bound inside `l` with the shifted ones.
 -- The shift at each occurrence must not be negative either, or a variable bound inside `l` and a free one could get the same index.
@@ -367,13 +375,6 @@ arrowSubstShifted :: Arrowterm -- ^ origin
   -> Arrowterm
 arrowSubstShifted term i d m =
   dt2Arrow $ substShifted (arrow2DT term) (arrow2DT i) d (arrow2DT m)
-
-partialSubstSetaTerm :: Arrowterm -- ^ origin
-  -> Arrowterm -- ^ 代入内容
-  -> Arrowterm -- ^ 代入先
-  -> [Arrowterm]
-partialSubstSetaTerm term i m=
-  map dt2Arrow $ partialSubstSet (arrow2DT term) (arrow2DT i) (arrow2DT m)
 
 type Arrowrule = QT.DTTrule
 
