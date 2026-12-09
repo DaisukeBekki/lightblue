@@ -31,10 +31,11 @@ module Parser.Language.Japanese.Juman.Resident (
   , withAnalyzer
   , analyzeLines
   , analyze
+  , buildAnalyzer
   ) where
 
 import Prelude as P
-import Control.Concurrent.MVar (MVar, newMVar, withMVar)   --base
+import Control.Concurrent.MVar (MVar, newMVar, withMVar, modifyMVar, modifyMVar_)   --base
 import Control.Exception (bracket, catch, IOException, throwIO)  --base
 import Control.Monad (when, void)                          --base
 import qualified Data.Char as C                            --base
@@ -161,3 +162,20 @@ analyze an sentence = do
                        Just (ds, t) -> not (T.null ds) && T.all C.isDigit ds && t `elem` ("DPAI" :: String)
                        Nothing -> False
 
+-- | Returns a function that analyzes a sentence, and an action that stops the analyzer.
+-- | The analyzer is started when the function is first called, and kept running until the action is run,
+-- | so that a command that analyzes no sentence does not pay for starting it (about 10 seconds for KWJA).
+-- | An empty sentence does not start it.  Calling the function after the action starts the analyzer again.
+buildAnalyzer :: MorphAnalyzerName -> IO (T.Text -> IO [KW.KWJAData], IO ())
+buildAnalyzer name = do
+  ref <- newMVar Nothing
+  let running = modifyMVar ref $ \m -> case m of
+        Just an -> return (m, an)
+        Nothing -> do
+          an <- startAnalyzer name
+          return (Just an, an)
+      analyzeSentence sentence
+        | T.all (\c -> c == '\n' || c == '\r') sentence = return [KW.kwjaParser "EOS"]
+        | otherwise = running >>= \an -> analyze an sentence
+      stop = modifyMVar_ ref $ \m -> mapM_ stopAnalyzer m >> return Nothing
+  return (analyzeSentence, stop)
