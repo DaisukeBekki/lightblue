@@ -1,0 +1,138 @@
+{-# OPTIONS -Wall #-}
+{-# LANGUAGE OverloadedStrings #-}
+
+{-|
+Module      : Parser.Language.Japanese.Juman.Resident
+Copyright   : (c) Daisuke Bekki, 2026
+Licence     : All right reserved
+Maintainer  : Daisuke Bekki <bekki@is.ocha.ac.jp>
+Stability   : beta
+AI-policy   : AI-generated
+
+Japanese morphological analyzers (JUMAN, JUMAN++, KWJA) kept running across sentences.
+
+Starting an analyzer costs far more than analyzing a sentence: JUMAN++ takes about 1.8 seconds
+to start and 0.1 seconds per sentence, and KWJA takes about 10 seconds to load its models
+and 2.5 seconds per sentence (measured on 2026-12-09).
+This module starts an analyzer once, sends it one sentence at a time through its stdin,
+and reads its output from its stdout.
+
+* JUMAN and JUMAN++ read one sentence per line and end each output with the line @EOS@.
+* KWJA without @--text@ runs interactively: it loads its models once, reads lines up to the line @EOD@,
+  and ends each output with the line @EOD@. Its output is the same as that of @kwja --text@
+  except for the comment lines beginning with @#@.
+-}
+module Parser.Language.Japanese.Juman.Resident (
+  MorphAnalyzerName(..)
+  , Analyzer
+  , analyzerName
+  , startAnalyzer
+  , stopAnalyzer
+  , withAnalyzer
+  , analyzeLines
+  ) where
+
+import Prelude as P
+import Control.Concurrent.MVar (MVar, newMVar, withMVar)   --base
+import Control.Exception (bracket, catch, IOException, throwIO)  --base
+import Control.Monad (when, void)                          --base
+import qualified Data.Char as C                            --base
+import qualified System.Environment as E                   --base
+import qualified System.IO as IO                           --base
+import qualified System.IO.Error as IOE                    --base
+import System.Timeout (timeout)                            --base
+import qualified Data.Text.Lazy as T                       --text
+import qualified Data.Text.Lazy.IO as T                    --text
+import qualified System.Process as P                       --process
+
+-- | The morphological analyzers that lightblue can call.
+data MorphAnalyzerName = JUMAN | JUMANPP | KWJA deriving (Eq,Show)
+
+instance Read MorphAnalyzerName where
+  readsPrec _ r =
+    [(JUMAN,s) | (x,s) <- lex r, map C.toLower x == "juman"]
+    ++ [(JUMANPP,s) | (x,s) <- lex r, map C.toLower x == "jumanpp"]
+    ++ [(KWJA,s) | (x,s) <- lex r, map C.toLower x == "kwja"]
+
+-- | A running analyzer.
+data Analyzer = Analyzer {
+  analyzerName :: MorphAnalyzerName  -- ^ which analyzer it is
+  , process :: P.ProcessHandle
+  , lock :: MVar (IO.Handle, IO.Handle)
+    -- ^ its stdin and stdout.  The MVar lets one sentence at a time go through the process.
+  }
+
+-- | The command that starts an analyzer, and the line that ends its output for one sentence.
+commandOf :: MorphAnalyzerName -> (FilePath, T.Text)
+commandOf JUMAN   = ("juman",   "EOS")
+commandOf JUMANPP = ("jumanpp", "EOS")
+commandOf KWJA    = ("kwja",    "EOD")
+
+-- | Starts an analyzer.  Its stderr goes to /dev/null, since KWJA writes its progress there.
+-- | PYTHONUNBUFFERED is set because Python buffers its stdout when it is a pipe,
+-- | in which case KWJA's output would not come back until the buffer is full.
+startAnalyzer :: MorphAnalyzerName -> IO Analyzer
+startAnalyzer name = do
+  env <- E.getEnvironment
+  devNull <- IO.openFile "/dev/null" IO.WriteMode
+  let (cmd,_) = commandOf name
+      env' = ("PYTHONUNBUFFERED","1") : filter ((/= "PYTHONUNBUFFERED") . fst) env
+  (mIn, mOut, _, ph) <- P.createProcess (P.proc cmd []) {
+    P.std_in  = P.CreatePipe
+    , P.std_out = P.CreatePipe
+    , P.std_err = P.UseHandle devNull -- createProcess closes devNull on our side
+    , P.env = Just env'
+    }
+  case (mIn, mOut) of
+    (Just hIn, Just hOut) -> do
+      mapM_ (\h -> IO.hSetEncoding h IO.utf8 >> IO.hSetBuffering h IO.LineBuffering) [hIn, hOut]
+      l <- newMVar (hIn, hOut)
+      return $ Analyzer name ph l
+    _ -> ioError $ IOE.userError $ "Resident.startAnalyzer: failed to open pipes to " ++ cmd
+
+-- | Stops an analyzer.  Closing its stdin makes it exit by itself;
+-- | if it does not exit within 5 seconds, it is terminated.
+stopAnalyzer :: Analyzer -> IO ()
+stopAnalyzer an = do
+  withMVar (lock an) $ \(hIn, hOut) -> do
+    IO.hClose hIn `catch` ignore
+    IO.hClose hOut `catch` ignore
+  exited <- timeout 5000000 $ P.waitForProcess (process an)
+  case exited of
+    Just _  -> return ()
+    Nothing -> do
+      P.terminateProcess (process an)
+      void $ P.waitForProcess (process an)
+  where ignore :: IOException -> IO ()
+        ignore _ = return ()
+
+-- | Runs an action with an analyzer, and stops the analyzer afterwards (also on an exception).
+withAnalyzer :: MorphAnalyzerName -> (Analyzer -> IO a) -> IO a
+withAnalyzer name = bracket (startAnalyzer name) stopAnalyzer
+
+-- | Analyzes one sentence and returns the analyzer's output lines for it, ending with the line @EOS@.
+-- | The lines are returned as they are: the comment lines (@#@ of KWJA, @\@@ of JUMAN),
+-- | the bunsetsu lines (@*@) and the basic phrase lines (@+@) are not removed.
+-- | Line breaks in the sentence are removed, since the analyzers read one sentence per line.
+-- | An empty sentence is not sent, and yields only @EOS@.
+analyzeLines :: Analyzer -> T.Text -> IO [T.Text]
+analyzeLines an sentence
+  | T.null sentence' = return ["EOS"]
+  | otherwise = withMVar (lock an) $ \(hIn, hOut) -> do
+      T.hPutStrLn hIn sentence'
+      when (analyzerName an == KWJA) $ T.hPutStrLn hIn "EOD"
+      IO.hFlush hIn
+      ls <- readUntilEnd hOut [] `catch` died
+      -- JUMAN and JUMAN++ end with EOS itself; KWJA ends each sentence with EOS before EOD.
+      return $ if analyzerName an == KWJA then ls else ls ++ ["EOS"]
+  where
+    sentence' = T.filter (\c -> c /= '\n' && c /= '\r') sentence
+    (_, end) = commandOf (analyzerName an)
+    readUntilEnd h acc = do
+      l <- T.hGetLine h
+      if l == end
+        then return $ reverse acc
+        else readUntilEnd h (l:acc)
+    died :: IOException -> IO a
+    died e = throwIO $ IOE.userError $
+      "Resident.analyzeLines: " ++ show (analyzerName an) ++ " stopped answering (" ++ show e ++ ")"

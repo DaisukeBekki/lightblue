@@ -16,19 +16,13 @@ module Parser.Language.Japanese.Juman.CallJuman (
   ) where
 
 import Prelude as P
-import qualified Data.Char as C           --base
 import qualified Data.Text.Lazy as T      --text
 import qualified Data.Text.Lazy.IO as T   --text
 import qualified Shelly as S              -- shelly
 import Parser.CCG
 import qualified Parser.Language.Japanese.Templates as TPL
-  
-data MorphAnalyzerName = JUMAN | JUMANPP | KWJA deriving (Eq,Show)
-instance Read MorphAnalyzerName where
-  readsPrec _ r =
-    [(JUMAN,s) | (x,s) <- lex r, map C.toLower x == "juman"]
-    ++ [(JUMANPP,s) | (x,s) <- lex r, map C.toLower x == "jumanpp"]
-    ++ [(KWJA,s) | (x,s) <- lex r, map C.toLower x == "kwja"]
+import Parser.Language.Japanese.Juman.Resident (MorphAnalyzerName(..)) --lightblue
+
 
 -- | Main function: jumaCompoundNouns
 -- |   given a sentence, returns a list of compound nouns
