@@ -24,7 +24,6 @@ import Interface                               --lightblue
 import Interface.HTML as HTML                  --lightblue
 import Interface.Text                          --lightblue
 import Interface.TeX                           --lightblue
-import qualified Interface.Express.Express as Express
 import qualified Parser.CCG as CCG             --lightblue
 import DTS.NaturalLanguageInference            --lightblue
 import qualified DTS.UDTTwithName as UDTTwN    --lightblue
@@ -36,9 +35,6 @@ import qualified JSeM as JSeM                  --jsem
 -- | computed from the proof diagrams it has just printed, so that the caller does not have to run
 -- | the parses, the type checks and the proof searches again to obtain them.
 printParseResult :: S.Handle -> Style -> Int -> Bool -> Bool -> String -> ParseResult -> IO [InferenceLabel]
-printParseResult _ EXPRESS _ _ _ _ pr = do
-    Express.showExpress pr
-    toList $ trawlParseResult pr
 printParseResult h style sid noTypeCheck posTagOnly title (SentenceAndParseTrees sentence parseTrees) = do
     let title' = "Sentence " ++ (show sid)
     T.hPutStrLn h $ T.concat["[", T.pack title', " of ", T.pack title, ": ", sentence, "]\n"]
