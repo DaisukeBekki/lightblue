@@ -7,7 +7,7 @@ extra-deps:
 - git: http://github.com/DaisukeBekki/JSeM
   commit: c2cd39168e267007b4690dbf625329bac57a8185
 - git: http://github.com/DaisukeBekki/nlp-tools
-  commit: e4bd3783f4e872b8df29538d9219e41f40378363
+  commit: 9add6c5053906962b9dc321278806d78f24a038e
 # parserModule
 - git: https://github.com/morning85/parserModules.git
   commit: f10c7c0d974cf63ed7e4c8b1dd5c3f82c2e29802

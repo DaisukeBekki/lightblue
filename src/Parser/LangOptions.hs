@@ -39,7 +39,7 @@ defaultJpOptions = do
     , jumanDic = map (T.split (=='\t')) $ T.lines jumandicData
     , morphaName = JU.JUMANPP
     , morphAnalyzer = \s -> RS.withAnalyzer RS.JUMANPP (\an -> RS.analyze an s) -- starts JUMAN++ for each sentence
-    , nodeFilterBuilder = \_ -> return (\_ _ -> id)
+    , nodeFilterBuilder = \_ _ -> return (\_ _ -> id)
     } 
 
 defaultEnOptions :: LangOptions
@@ -49,5 +49,5 @@ defaultEnOptions = EnOptions {
   , punctuations = ","
   , periods = "."
   , longestWordLength = 23
-  , nodeFilterBuilder = \_ -> return (\_ _ -> id)
+  , nodeFilterBuilder = \_ _ -> return (\_ _ -> id)
   }

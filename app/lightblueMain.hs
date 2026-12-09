@@ -3,7 +3,7 @@
 
 import Options.Applicative hiding (style) --optparse-applicative
 import Control.Applicative (optional)     --base
-import Control.Monad (forM)               --base
+import Control.Monad (forM, when)         --base
 import Data.Char (toLower)
 import ListT (toList)                     --list-t
 import qualified Data.Text.Lazy as T      --text
@@ -312,14 +312,18 @@ lightblueMain (Options lang commands style proverName filepath beamW nParse nTyp
   (langOptions, stopAnalyzer) <- case lang of
                    JP morphaName filterName -> do
                         jpo <- defaultJpOptions
-                        (analyzer, stopAnalyzer) <- Resident.buildAnalyzer morphaName
+                        -- the KWJA filter reads KWJA's analysis (its basic phrase lines)
+                        let morphaName' = if filterName == JFilter.KWJA then Juman.KWJA else morphaName
+                        when (morphaName' /= morphaName) $
+                          S.hPutStrLn S.stderr "--filter kwja reads KWJA's analysis, so -m kwja is used."
+                        (analyzer, stopAnalyzer) <- Resident.buildAnalyzer morphaName'
                         return (jpo {
-                          morphaName = morphaName,
+                          morphaName = morphaName',
                           morphAnalyzer = analyzer,
                           nodeFilterBuilder = case filterName of
-                                                JFilter.KNP  -> knpFilter
+                                                JFilter.KNP  -> \_ -> knpFilter -- KNP runs its own analysis
                                                 JFilter.KWJA -> kwjaFilter
-                                                JFilter.NONE -> \_ -> return (\_ _ -> id) 
+                                                JFilter.NONE -> \_ _ -> return (\_ _ -> id) 
                           }, stopAnalyzer)
                    EN -> return (defaultEnOptions, return ())
   contents <- case filepath of
@@ -447,7 +451,7 @@ lightblueMain (Options lang commands style proverName filepath beamW nParse nTyp
                           (decisiveLabel:_) -> decisiveLabel
             S.putStrLn $ "\nPrediction: " ++ (show prediction) ++ "\nGround truth: " ++ (show groundTruth) ++ "\n"
             return (prediction, groundTruth)
-          T.putStrLn $ T.fromStrict $ NLP.showClassificationReport pairs
+          T.putStrLn $ T.fromStrict $ NLP.showClassificationReport 5 pairs -- 5: the length of the labels shown in the confusion matrix (the former default)
           S.hPutStrLn handle $ I.footerOf style
     -- | 
     -- | Numeration command
@@ -459,7 +463,9 @@ lightblueMain (Options lang commands style proverName filepath beamW nParse nTyp
       case langOptions of
         JpOptions{} -> 
           mapM_ (\(sid,sentence) -> do
-            (_,numeration) <- JLEX.setupLexicon langOptions sentence
+            let sentence' = JLEX.purifyText langOptions sentence
+            analysis <- morphAnalyzer langOptions sentence'
+            (_,numeration) <- JLEX.setupLexicon langOptions sentence' analysis
             S.hPutStrLn handle $ I.interimOf style $ "[" ++ (show sid) ++ "]"
             mapM_ ((T.hPutStrLn handle) . (I.printLexicalItem style)) numeration
             ) $ zip ([1..]::[Int]) sentences

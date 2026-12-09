@@ -30,7 +30,7 @@ import System.IO.Unsafe (unsafePerformIO)
 import qualified Parser.CCG as CCG (Node, showScore, getLeafNodesFromNode, pf, cat, sem, sig, score)
 import qualified Parser.ChartParser as CP
 import qualified Parser.LangOptions as PL (defaultJpOptions)
-import qualified Parser.Language.Japanese.Lexicon as JP (setupLexicon)
+import qualified Parser.Language.Japanese.Lexicon as JP (purifyText)
 import qualified Parser.PartialParsing as Partial
 import qualified Data.Map as M
 import System.Environment (lookupEnv)
@@ -908,7 +908,7 @@ getSpanR = do
           delims = [' ', '　', '。', '、', '，', '．', ',', '.', '!', '！', '?', '？']
       -- Token-based span finder: substring -> (i,j)
       jpOptions <- liftIO PL.defaultJpOptions
-      (tokens, _) <- liftIO $ JP.setupLexicon jpOptions text_sen
+      let tokens = map T.singleton $ T.unpack $ JP.purifyText jpOptions text_sen -- no morphological analysis is needed for the tokens
       let tokensN = map (normalize . T.toStrict) tokens
           nTok = length tokensN
           matchSpan :: TS.Text -> Maybe (Int,Int)
@@ -1507,7 +1507,7 @@ getNodeR = do
           delims :: [Char]
           delims = [' ', '　', '。', '、', '，', '．', ',', '.', '!', '！', '?', '？']
       jpOptions <- liftIO PL.defaultJpOptions
-      (tokens, _) <- liftIO $ JP.setupLexicon jpOptions text_sen
+      let tokens = map T.singleton $ T.unpack $ JP.purifyText jpOptions text_sen -- no morphological analysis is needed for the tokens
       let tokensN = map (normalize . T.toStrict) tokens
           nTok = length tokensN
           matchSpan :: TS.Text -> Maybe (Int,Int)

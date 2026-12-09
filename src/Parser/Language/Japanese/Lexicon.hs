@@ -12,6 +12,7 @@ A Japanese CCG lexicon.
 module Parser.Language.Japanese.Lexicon (
   --Node(..),
   LexicalItems
+  , purifyText
   , setupLexicon
   , LEX.emptyCategories
   , LEX.myLexicon
@@ -30,6 +31,7 @@ import qualified Parser.Language.Japanese.MyLexicon as LEX      --lightblue
 import Parser.Language.Japanese.Templates                       --lightblue
 import qualified Parser.Language.Japanese.Juman.CallJuman as JU --lightblue
 import qualified Parser.Language.Japanese.Filter as JFilter     --lightblue
+import qualified Parser.KWJA as KW                              --parserModules
 import DTS.UDTTdeBruijn as UDTT                                 --lightblue
 import qualified DTS.DTTdeBruijn as DTT                         --lightblue
 
@@ -44,9 +46,9 @@ type LexicalItems = [Node]
 type Token = T.Text
 
 -- | This function takes a sentence and returns a numeration needed to parse that sentence, i.e., a union of 
-setupLexicon :: LangOptions -> T.Text -> IO ([Token], LexicalItems)
-setupLexicon langOptions sentence = do
-  let sentence' = purifyText langOptions sentence
+-- | The sentence must be purified by purifyText, and the analysis is its morphological analysis.
+setupLexicon :: LangOptions -> T.Text -> [KW.KWJAData] -> IO ([Token], LexicalItems)
+setupLexicon langOptions sentence' analysis = do
   --  1. Setting up lexical items provided by JUMAN++
   let jumandicFiltered = filter (\l -> (head l) `T.isInfixOf` sentence') (jumanDic langOptions)
       (jumandicParsed,(cn,pn)) = L.foldl' parseJumanLine ([],(M.empty,M.empty)) $ jumandicFiltered
@@ -55,8 +57,8 @@ setupLexicon langOptions sentence = do
   --  3. Accumulating common nons and proper names entries
   let commonnouns = map (\(hyoki, (daihyo,score')) -> lexicalitem hyoki "(CN)" score' N (commonNounSR daihyo)) $ M.toList cn
       propernames = map (\(hyoki, (daihyo,score')) -> lexicalitem hyoki "(PN)" score' ((T True 1 modifiableS `SL` (T True 1 modifiableS `BS` NP [F[Nc]]))) (properNameSR daihyo)) $ M.toList pn
-  --  4. Setting up compound nouns (returned from an execution of JUMAN)
-  jumanCN <- JU.findCompoundNouns (morphaName langOptions) sentence'
+  --  4. Setting up compound nouns (from the morphological analysis)
+  let jumanCN = JU.findCompoundNouns analysis
   --  5. 1+2+3+4
   let numeration = jumandicParsed ++ mylexiconFiltered ++ commonnouns ++ propernames ++ jumanCN
       tokens = reverse $ T.foldl' (\tkns c -> (T.singleton c):tkns) [] sentence'

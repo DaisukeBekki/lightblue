@@ -37,6 +37,7 @@ module Parser.Language.Japanese.Juman.Resident (
 import Prelude as P
 import Control.Concurrent.MVar (MVar, newMVar, withMVar, modifyMVar, modifyMVar_)   --base
 import Control.Exception (bracket, catch, IOException, throwIO)  --base
+import Control.Concurrent (forkIO)                         --base
 import Control.Monad (when, void)                          --base
 import qualified Data.Char as C                            --base
 import qualified System.Environment as E                   --base
@@ -71,27 +72,39 @@ commandOf JUMAN   = ("juman",   "EOS")
 commandOf JUMANPP = ("jumanpp", "EOS")
 commandOf KWJA    = ("kwja",    "EOD")
 
--- | Starts an analyzer.  Its stderr goes to /dev/null, since KWJA writes its progress there.
+-- | Starts an analyzer.
+-- | Its stderr is read and discarded by a thread of its own, since KWJA writes its progress there.
+-- | (Opening /dev/null for it instead goes wrong when lightblue has closed its own stdin after reading it:
+-- | /dev/null then gets fd 0, which the child overwrites with its stdin pipe, so that KWJA's stderr
+-- | ends up in its own stdin pipe and KWJA fails.)
 -- | PYTHONUNBUFFERED is set because Python buffers its stdout when it is a pipe,
 -- | in which case KWJA's output would not come back until the buffer is full.
 startAnalyzer :: MorphAnalyzerName -> IO Analyzer
 startAnalyzer name = do
   env <- E.getEnvironment
-  devNull <- IO.openFile "/dev/null" IO.WriteMode
   let (cmd,_) = commandOf name
       env' = ("PYTHONUNBUFFERED","1") : filter ((/= "PYTHONUNBUFFERED") . fst) env
-  (mIn, mOut, _, ph) <- P.createProcess (P.proc cmd []) {
+  (mIn, mOut, mErr, ph) <- P.createProcess (P.proc cmd []) {
     P.std_in  = P.CreatePipe
     , P.std_out = P.CreatePipe
-    , P.std_err = P.UseHandle devNull -- createProcess closes devNull on our side
+    , P.std_err = P.CreatePipe
     , P.env = Just env'
     }
-  case (mIn, mOut) of
-    (Just hIn, Just hOut) -> do
+  case (mIn, mOut, mErr) of
+    (Just hIn, Just hOut, Just hErr) -> do
       mapM_ (\h -> IO.hSetEncoding h IO.utf8 >> IO.hSetBuffering h IO.LineBuffering) [hIn, hOut]
+      _ <- forkIO $ discard hErr
       l <- newMVar (hIn, hOut)
       return $ Analyzer name ph l
     _ -> ioError $ IOE.userError $ "Resident.startAnalyzer: failed to open pipes to " ++ cmd
+  where
+    -- | Reads a handle until its end and throws the contents away.
+    discard h = do
+      IO.hSetBinaryMode h True
+      let loop = do
+            eof <- IO.hIsEOF h
+            if eof then IO.hClose h else IO.hGetLine h >> loop
+      loop `catch` (\e -> const (return ()) (e :: IOException))
 
 -- | Stops an analyzer.  Closing its stdin makes it exit by itself;
 -- | if it does not exit within 5 seconds, it is terminated.

@@ -38,12 +38,12 @@ data LangOptions = JpOptions {
   , jumanDic :: [[T.Text]]
   , morphaName :: JU.MorphAnalyzerName
   , morphAnalyzer :: T.Text -> IO [KW.KWJAData] -- ^ morphological analysis of a sentence
-  , nodeFilterBuilder :: T.Text -> IO JFilter.Filter -- ^ filter for CCG nodes
+  , nodeFilterBuilder :: [KW.KWJAData] -> T.Text -> IO JFilter.Filter -- ^ filter for CCG nodes, given the morphological analysis
   } | EnOptions { 
   --name :: Language
   existDelimiter :: Bool
   , punctuations :: T.Text
   , periods :: T.Text
   , longestWordLength :: Int64
-  , nodeFilterBuilder :: T.Text -> IO JFilter.Filter -- ^ filter for CCG nodes
+  , nodeFilterBuilder :: [KW.KWJAData] -> T.Text -> IO JFilter.Filter -- ^ filter for CCG nodes, given the morphological analysis
   } 
