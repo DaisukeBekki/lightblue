@@ -81,8 +81,8 @@ parse parseSetting@ParseSetting{..} sentence
   | sentence == T.empty = return M.empty -- returns an empty chart, otherwise foldl returns a runtime error when text is empty
   | otherwise = do
       (tokens,lexicon) <- case langOptions of
-        JpOptions _ _ _ _ _ _ _ _ _ -> JP.setupLexicon langOptions sentence
-        EnOptions _ _ _ _ _         -> EN.setupLexicon sentence
+        JpOptions{} -> JP.setupLexicon langOptions sentence
+        EnOptions{} -> EN.setupLexicon sentence
       nodeFilter <- nodeFilterBuilder langOptions $ T.concat tokens
       -- mapM_ T.putStrLn tokens
       let (chart,_,_) = foldl' (chartAccumulator parseSetting lexicon nodeFilter) 

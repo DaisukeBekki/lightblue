@@ -30,6 +30,7 @@ module Parser.Language.Japanese.Juman.Resident (
   , stopAnalyzer
   , withAnalyzer
   , analyzeLines
+  , analyze
   ) where
 
 import Prelude as P
@@ -44,6 +45,7 @@ import System.Timeout (timeout)                            --base
 import qualified Data.Text.Lazy as T                       --text
 import qualified Data.Text.Lazy.IO as T                    --text
 import qualified System.Process as P                       --process
+import qualified Parser.KWJA as KW                         --parserModules
 
 -- | The morphological analyzers that lightblue can call.
 data MorphAnalyzerName = JUMAN | JUMANPP | KWJA deriving (Eq,Show)
@@ -136,3 +138,26 @@ analyzeLines an sentence
     died :: IOException -> IO a
     died e = throwIO $ IOE.userError $
       "Resident.analyzeLines: " ++ show (analyzerName an) ++ " stopped answering (" ++ show e ++ ")"
+
+-- | Analyzes one sentence and returns the analyzer's output read as 'KW.KWJAData', one for each line.
+-- | KWJA's comment lines (@# S-ID:...@) and bunsetsu lines (@* 1D ...@) are removed, as in 'KW.callKWJA';
+-- | its basic phrase lines (@+ 1D ...@) become 'KW.KWJA', and the morpheme lines and @EOS@ become 'KW.Juman'.
+-- | JUMAN's lines beginning with @\@@ become 'KW.Juman' of @AltWord@ (of nlp-tools' Text.Juman).
+-- | A line that cannot be read becomes 'KW.Err'.
+analyze :: Analyzer -> T.Text -> IO [KW.KWJAData]
+analyze an sentence = do
+  ls <- analyzeLines an sentence
+  return $ map (KW.kwjaParser . T.toStrict) $ filter keep ls
+  where
+    keep l = not (T.null l) && not (analyzerName an == KWJA && (isComment l || isBunsetsu l))
+    -- | A morpheme "#" or "*" also begins its line with "# " or "* ", so the second field tells them apart:
+    -- | a comment line has "S-ID:..." there, and a bunsetsu line has its dependency such as "1D" or "-1D".
+    secondField l = case T.words l of
+                      (_:f:_) -> f
+                      _ -> T.empty
+    isComment l = "# " `T.isPrefixOf` l && "S-ID:" `T.isPrefixOf` secondField l
+    isBunsetsu l = "* " `T.isPrefixOf` l && isDependency (secondField l)
+    isDependency f = case T.unsnoc (T.dropWhile (== '-') f) of
+                       Just (ds, t) -> not (T.null ds) && T.all C.isDigit ds && t `elem` ("DPAI" :: String)
+                       Nothing -> False
+

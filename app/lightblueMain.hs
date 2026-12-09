@@ -452,13 +452,13 @@ lightblueMain (Options lang commands style proverName filepath beamW nParse nTyp
           sentences = T.lines contents
       S.hPutStrLn handle $ I.headerOf style
       case langOptions of
-        JpOptions _ _ _ _ _ _ _ _ _ -> 
+        JpOptions{} -> 
           mapM_ (\(sid,sentence) -> do
             (_,numeration) <- JLEX.setupLexicon langOptions sentence
             S.hPutStrLn handle $ I.interimOf style $ "[" ++ (show sid) ++ "]"
             mapM_ ((T.hPutStrLn handle) . (I.printLexicalItem style)) numeration
             ) $ zip ([1..]::[Int]) sentences
-        EnOptions _ _ _ _ _ -> 
+        EnOptions{} -> 
           putStrLn "English version of printNumeration function will be implemented soon."
       S.hPutStrLn handle $ I.footerOf style
     -- |

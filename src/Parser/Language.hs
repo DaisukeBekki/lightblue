@@ -17,6 +17,7 @@ import qualified Data.Text.Lazy as T    --text
 import qualified Parser.CCG as CCG      --lightblue
 import qualified Parser.Language.Japanese.Juman.CallJuman as JU --lightblue
 import qualified Parser.Language.Japanese.Filter as JFilter     --lightblue
+import qualified Parser.KWJA as KW      --parserModules
 
 -- | Languages
 -- data Language = Japanese | English deriving (Eq,Show)
@@ -36,6 +37,7 @@ data LangOptions = JpOptions {
   , baseLexicon :: [CCG.Node]
   , jumanDic :: [[T.Text]]
   , morphaName :: JU.MorphAnalyzerName
+  , morphAnalyzer :: T.Text -> IO [KW.KWJAData] -- ^ morphological analysis of a sentence
   , nodeFilterBuilder :: T.Text -> IO JFilter.Filter -- ^ filter for CCG nodes
   } | EnOptions { 
   --name :: Language
