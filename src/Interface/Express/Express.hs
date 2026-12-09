@@ -6,6 +6,10 @@
 module Interface.Express.Express (
     showExpress
   , showExpressInference
+  , Browser(..)
+  , WE.DisplaySetting(..)
+  , WE.defaultDisplaySetting
+  , WE.LexicalItemsPosition(..)
   , setDisplaySetting
   , setDisplayOptions
   , setPrewarmOptions
@@ -33,7 +37,6 @@ import qualified Parser.LangOptions as PL (defaultJpOptions)
 import qualified Parser.Language.Japanese.Lexicon as JP (purifyText)
 import qualified Parser.PartialParsing as Partial
 import qualified Data.Map as M
-import System.Environment (lookupEnv)
 import System.Exit (exitSuccess, ExitCode(..))
 import Text.Read (readMaybe)
 import qualified Data.Store as Store
@@ -45,7 +48,6 @@ import qualified DTS.UDTTdeBruijn as UDTT
 import qualified DTS.TypeChecker as TY
 import qualified Interface.Tree as Tree
 import Interface.Text (SimpleText(..))
-import Data.Char (toLower)
 import qualified ListT as LT (ListT, uncons, toList, take)
 import Control.Monad (when)
 import qualified Data.ByteString as BS
@@ -94,6 +96,16 @@ currentNTypeCheckRef = unsafePerformIO $ newIORef 1
 {-# NOINLINE currentNProofRef #-}
 currentNProofRef :: IORef Int
 currentNProofRef = unsafePerformIO $ newIORef 1
+
+-- | The ParseSetting given on the command line (language options, morphological analyzer,
+-- node filter, beam width). The handlers that parse a part of the sentence again use it.
+{-# NOINLINE currentParseSettingRef #-}
+currentParseSettingRef :: IORef (Maybe CP.ParseSetting)
+currentParseSettingRef = unsafePerformIO $ newIORef Nothing
+
+-- | Set the ParseSetting used when a part of the sentence is parsed again.
+setParseSetting :: CP.ParseSetting -> IO ()
+setParseSetting ps = atomicWriteIORef currentParseSettingRef (Just ps)
 
 {-# NOINLINE currentVerboseRef #-}
 currentVerboseRef :: IORef Bool
@@ -309,32 +321,58 @@ mkYesod "App" [parseRoutes|
 
 instance Yesod App
 
-showExpressInference :: CP.ParseSetting -> QT.Prover -> DTT.Signature -> DTT.Context -> [T.Text] -> IO ()
-showExpressInference ps _prover _signtr _contxt sentences = do
+-- | Browser selection for Express
+data Browser = BrowserDefault | BrowserChrome | BrowserFirefox
+  deriving (Show, Eq)
+
+-- | The shell command that opens the given URL in the chosen browser
+openBrowserCommand :: Maybe Browser -> String -> String
+openBrowserCommand mBrowser url =
+  case os of
+    "darwin" ->
+      case mBrowser of
+        Just BrowserChrome  -> "open -a \"Google Chrome\" " ++ url
+        Just BrowserFirefox -> "open -a \"Firefox\" " ++ url
+        _                   -> "open " ++ url
+    "linux"  ->
+      case mBrowser of
+        Just BrowserChrome  -> "google-chrome " ++ url ++ " || google-chrome-stable " ++ url ++ " || chromium " ++ url ++ " || chromium-browser " ++ url ++ " || xdg-open " ++ url
+        Just BrowserFirefox -> "firefox " ++ url ++ " || xdg-open " ++ url
+        _                   -> "xdg-open " ++ url
+    "mingw32" ->
+      case mBrowser of
+        Just BrowserChrome  -> "start chrome " ++ url
+        Just BrowserFirefox -> "start firefox " ++ url
+        _                   -> "start " ++ url
+    _        -> "echo 'Unsupported OS for auto-opening browser.'"
+
+-- | Open the start page in the browser and run the server
+serveExpress :: Maybe Browser -> String -> IO ()
+serveExpress mBrowser startPath = do
+  let port = 3000
+      url = "http://localhost:" ++ show port ++ startPath
+  putStrLn $ "Starting Yesod server on " ++ url
+  _ <- forkIO $ do
+    callCommand (openBrowserCommand mBrowser url) `catch` \e -> do
+      hPutStrLn stderr $ "Failed to open browser: " ++ show (e :: IOException)
+  warp port App
+
+-- | Express for an inference: the display setting, the browser, the ParseSetting and the prover
+-- | are given by the caller (lightblueMain)
+showExpressInference :: WE.DisplaySetting -> Maybe Browser -> CP.ParseSetting -> QT.Prover -> DTT.Signature -> DTT.Context -> [T.Text] -> IO ()
+showExpressInference dsp mBrowser ps _prover _signtr _contxt sentences = do
   tid <- myThreadId
   atomicWriteIORef mainThreadIdRef (Just tid)
-  -- 環境変数から表示設定を読み込み、反映
-  applyEnvDisplayOptions
+  setDisplaySetting dsp
 
   -- TypeCheck 設定を保持
   atomicWriteIORef currentProverRef (Just _prover)
+  setParseSetting ps
   atomicWriteIORef currentBaseSignatureRef _signtr
   atomicWriteIORef currentBaseContextRef _contxt
   atomicWriteIORef currentNTypeCheckRef (CP.nTypeCheck ps)
   atomicWriteIORef currentVerboseRef (CP.verbose ps)
   atomicWriteIORef currentNProofRef (CP.nProof ps)
-  -- Prewarm options (env override)
-  mTopK <- lookupEnv "LB_PREWARM_TOPK"
-  mPar  <- lookupEnv "LB_PREWARM_PARALLEL"
-  case (mTopK >>= readMaybe, mPar >>= readMaybe) of
-    (Just k, Just p) -> setPrewarmOptions k p
-    (Just k, Nothing) -> do
-      p <- readIORef currentPrewarmParallelRef
-      setPrewarmOptions k p
-    (Nothing, Just p) -> do
-      k <- readIORef currentPrewarmTopKRef
-      setPrewarmOptions k p
-    _ -> return ()
 
   -- 逐次パース
   let discourseLT = NLI.sequentialParsing ps sentences
@@ -526,42 +564,7 @@ showExpressInference ps _prover _signtr _contxt sentences = do
         build baseSig baseCtx 0
   return ()
 
-  let port = 3000
-  mStart <- lookupEnv "LB_EXPRESS_START"
-  let startPath = case mStart of
-                    Just s | map toLower s == "inference" -> "/inference"
-                    _ -> "/error"
-  let url = "http://localhost:" ++ show port ++ startPath
-
-  -- ブラウザ選択
-  mBrowser <- lookupEnv "LB_EXPRESS_BROWSER"
-  let browserSel = fmap (map toLower) mBrowser
-      openBrowserCommand =
-        case os of
-          "darwin" ->
-            case browserSel of
-              Just "chrome"  -> "open -a \"Google Chrome\" " ++ url
-              Just "firefox" -> "open -a \"Firefox\" " ++ url
-              _              -> "open " ++ url
-          "linux"  ->
-            case browserSel of
-              Just "chrome"  -> "google-chrome " ++ url ++ " || google-chrome-stable " ++ url ++ " || chromium " ++ url ++ " || chromium-browser " ++ url ++ " || xdg-open " ++ url
-              Just "firefox" -> "firefox " ++ url ++ " || xdg-open " ++ url
-              _              -> "xdg-open " ++ url
-          "mingw32" ->
-            case browserSel of
-              Just "chrome"  -> "start chrome " ++ url
-              Just "firefox" -> "start firefox " ++ url
-              _              -> "start " ++ url
-          _        -> "echo 'Unsupported OS for auto-opening browser.'"
-
-  putStrLn $ "Starting Yesod server on " ++ url
-
-  _ <- forkIO $ do
-    callCommand openBrowserCommand `catch` \e -> do
-      hPutStrLn stderr $ "Failed to open browser: " ++ show (e :: IOException)
-
-  warp port App
+  serveExpress mBrowser "/inference"
 
 getInferenceR :: Handler Html
 getInferenceR = do
@@ -687,78 +690,18 @@ getInfColR = do
 
 
 -- printExpressInterface を showExpress に変更し、ParseResult を引数に取る
-showExpress :: NLI.ParseResult -> IO ()
-showExpress initialParseResult = do
+-- | Express for a parse result: the display setting, the browser and the ParseSetting
+-- | are given by the caller (lightblueMain)
+showExpress :: WE.DisplaySetting -> Maybe Browser -> CP.ParseSetting -> NLI.ParseResult -> IO ()
+showExpress dsp mBrowser ps initialParseResult = do
   tid <- myThreadId
   atomicWriteIORef mainThreadIdRef (Just tid)
   -- 初期ParseResultをIORefに保存
   atomicWriteIORef currentParseResultRef (Just initialParseResult)
+  setDisplaySetting dsp
+  setParseSetting ps
 
-  -- 環境変数から表示設定を読み込み、反映
-  applyEnvDisplayOptions
-
-  let port = 3000
-  mStart <- lookupEnv "LB_EXPRESS_START"
-  let startPath = case mStart of
-                    Just s | map toLower s == "parsing" -> "/parsing"
-                    _ -> "/error"
-  let url = "http://localhost:" ++ show port ++ startPath
-
-  -- ブラウザ選択（環境変数 LB_EXPRESS_BROWSER: chrome|firefox|default）
-  mBrowser <- lookupEnv "LB_EXPRESS_BROWSER"
-  let browserSel = fmap (map toLower) mBrowser
-      openBrowserCommand =
-        case os of
-          "darwin" ->
-            case browserSel of
-              Just "chrome"  -> "open -a \"Google Chrome\" " ++ url
-              Just "firefox" -> "open -a \"Firefox\" " ++ url
-              _              -> "open " ++ url
-          "linux"  ->
-            case browserSel of
-              Just "chrome"  -> "google-chrome " ++ url ++ " || google-chrome-stable " ++ url ++ " || chromium " ++ url ++ " || chromium-browser " ++ url ++ " || xdg-open " ++ url
-              Just "firefox" -> "firefox " ++ url ++ " || xdg-open " ++ url
-              _              -> "xdg-open " ++ url
-          "mingw32" ->
-            case browserSel of
-              Just "chrome"  -> "start chrome " ++ url
-              Just "firefox" -> "start firefox " ++ url
-              _              -> "start " ++ url
-          _        -> "echo 'Unsupported OS for auto-opening browser.'"
-
-  putStrLn $ "Starting Yesod server on " ++ url
-
-  _ <- forkIO $ do
-    callCommand openBrowserCommand `catch` \e -> do
-      hPutStrLn stderr $ "Failed to open browser: " ++ show (e :: IOException)
-
-  warp port App
-
--- 環境変数 LB_EXPRESS_DEPTH / LB_EXPRESS_NOSHOWCAT / LB_EXPRESS_NOSHOWSEM から設定を反映
-applyEnvDisplayOptions :: IO ()
-applyEnvDisplayOptions = do
-  mDepthStr <- lookupEnv "LB_EXPRESS_DEPTH"
-  let mDepth = mDepthStr >>= readMaybe
-  mNoShowCat <- lookupEnv "LB_EXPRESS_NOSHOWCAT"
-  mNoShowSem <- lookupEnv "LB_EXPRESS_NOSHOWSEM"
-  mLeafVertical <- lookupEnv "LB_EXPRESS_LEAFVERTICAL"
-  mLexPos <- lookupEnv "LB_EXPRESS_LEXICALPOS"
-  let toBool v = case v of { Just "1" -> True; Just "true" -> True; Just "True" -> True; _ -> False }
-      toLexPos v = case fmap (map toLower) v of
-        Just "top"    -> WE.LexTop
-        Just "bottom" -> WE.LexBottom
-        Just "none"   -> WE.LexNone
-        _             -> WE.lexicalItemsPosition WE.defaultDisplaySetting
-      noShowCat = toBool mNoShowCat
-      noShowSem = toBool mNoShowSem
-      leafVert = toBool mLeafVertical
-      base = WE.defaultDisplaySetting
-      base' = maybe base (\d -> base { WE.defaultExpandDepth = d }) mDepth
-      base'' = if noShowCat then base' { WE.showCat = False } else base'
-      base''' = if noShowSem then base'' { WE.showSem = False } else base''
-      base'''' = base''' { WE.leafVertical = leafVert }
-      dsp = base'''' { WE.lexicalItemsPosition = toLexPos mLexPos }
-  atomicWriteIORef currentDisplaySettingRef dsp
+  serveExpress mBrowser "/parsing"
 
 getErrorR :: Handler Html
 getErrorR = do
@@ -896,18 +839,19 @@ getSpanR = do
       mStart <- lookupGetParam "start"
       mEnd <- lookupGetParam "end"
       mBeam <- lookupGetParam "beam"
+      mps <- liftIO $ readIORef currentParseSettingRef
       let beam :: Int
           beam = case mBeam >>= (readMaybe . TS.unpack) of
                    Just b -> b
-                   Nothing -> 32
-      chart <- liftIO $ L.parse beam text_sen
+                   Nothing -> maybe 32 CP.beamWidth mps
+      chart <- liftIO $ L.parse mps beam text_sen
       let entries = M.toList chart
           normalize :: TS.Text -> TS.Text
           normalize = TS.filter (\c -> not (c `elem` delims))
           delims :: [Char]
           delims = [' ', '　', '。', '、', '，', '．', ',', '.', '!', '！', '?', '？']
       -- Token-based span finder: substring -> (i,j)
-      jpOptions <- liftIO PL.defaultJpOptions
+      jpOptions <- liftIO $ maybe PL.defaultJpOptions (return . CP.langOptions) mps
       let tokens = map T.singleton $ T.unpack $ JP.purifyText jpOptions text_sen -- no morphological analysis is needed for the tokens
       let tokensN = map (normalize . T.toStrict) tokens
           nTok = length tokensN
@@ -948,7 +892,7 @@ getSpanR = do
           case mSurface of
             Nothing -> return $ object ["nodes" .= ([] :: [TS.Text]), "message" .= ("No match" :: TS.Text)]
             Just surf -> do
-              subChart <- liftIO $ L.parse beam (T.fromStrict surf)
+              subChart <- liftIO $ L.parse mps beam (T.fromStrict surf)
               let prx = Partial.extractParseResult beam subChart
               case prx of
                 Partial.Failed -> return $ object ["nodes" .= ([] :: [TS.Text]), "message" .= ("No match" :: TS.Text)]
@@ -1489,24 +1433,25 @@ getNodeR = do
       mIndex <- lookupGetParam "index"
       let parseInt :: TS.Text -> Maybe Int
           parseInt = readMaybe . TS.unpack
+      mps <- liftIO $ readIORef currentParseSettingRef
       let beam :: Int
           beam = case mBeam >>= parseInt of
                    Just b -> b
-                   Nothing -> 32
+                   Nothing -> maybe 32 CP.beamWidth mps
           idx :: Int
           idx = case mIndex >>= parseInt of
                   Just i -> i
                   Nothing -> 0
       chart <- liftIO $ case (mStart >>= parseInt, mEnd >>= parseInt, mSurface) of
-                          (Just _, Just _, _) -> L.parse beam text_sen
-                          (_, _, Just surf)   -> L.parse beam (T.fromStrict surf)
-                          _                   -> L.parse beam text_sen
+                          (Just _, Just _, _) -> L.parse mps beam text_sen
+                          (_, _, Just surf)   -> L.parse mps beam (T.fromStrict surf)
+                          _                   -> L.parse mps beam text_sen
       let entries = M.toList chart
           normalize :: TS.Text -> TS.Text
           normalize = TS.filter (\c -> not (c `elem` delims))
           delims :: [Char]
           delims = [' ', '　', '。', '、', '，', '．', ',', '.', '!', '！', '?', '？']
-      jpOptions <- liftIO PL.defaultJpOptions
+      jpOptions <- liftIO $ maybe PL.defaultJpOptions (return . CP.langOptions) mps
       let tokens = map T.singleton $ T.unpack $ JP.purifyText jpOptions text_sen -- no morphological analysis is needed for the tokens
       let tokensN = map (normalize . T.toStrict) tokens
           nTok = length tokensN
@@ -1534,7 +1479,7 @@ getNodeR = do
                    case mSurface of
                      Nothing -> return Nothing
                      Just surf -> do
-                       subChart <- liftIO $ L.parse beam (T.fromStrict surf)
+                       subChart <- liftIO $ L.parse mps beam (T.fromStrict surf)
                        let prSub = Partial.extractParseResult beam subChart
                        case prSub of
                          Partial.Failed   -> return Nothing
