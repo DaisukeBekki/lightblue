@@ -4,6 +4,7 @@ module DTS.Prover.Wani.Prove
 (
   display,
   prove',
+  searchProofWithIncrementalDepth,
   proveWithTerm
 ) where
 
@@ -113,5 +114,9 @@ waniSetting QT.ProofSearchSetting{..} =
         WB.oracleThreshold=0.5,
         WB.enableNegativeOracle=enableNegativeOracle,
         WB.enableEq = enableEquality,
-        WB.enableConcurrent = True
+        WB.enableConcurrent = True,
+        WB.enableEnum = case logicSystem of
+                    Nothing -> False
+                    Just QT.Intuitionistic -> False
+                    Just QT.Classical -> True
         }
