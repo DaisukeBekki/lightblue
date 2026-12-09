@@ -22,6 +22,7 @@ import qualified Parser.PartialParsing as CP
 import qualified Parser.Language.Japanese.Lexicon as JLEX
 import qualified Parser.Language.Japanese.MyLexicon as JLEX
 import qualified Parser.Language.Japanese.Juman.CallJuman as Juman
+import qualified Parser.Language.Japanese.Juman.Resident as Resident
 import qualified Parser.Language.Japanese.Filter as JFilter
 import Parser.Language.Japanese.Filter.KNPFilter (knpFilter)    --lightblue
 import Parser.Language.Japanese.Filter.KWJAFilter (kwjaFilter)  --lightblue
@@ -308,17 +309,19 @@ main = customExecParser p opts >>= lightblueMain
 lightblueMain :: Options -> IO ()
 lightblueMain (Options lang commands style proverName filepath beamW nParse nTypeCheck nProof maxDepth maxTime noTypeCheck noInference ifTime verbose mDepth noShowCat noShowSem leafVertical mExpressBrowser mLexPos enableOracle mOracleEmbedding enableNegativeOracle) = do
   start <- Time.getCurrentTime
-  langOptions <- case lang of
+  (langOptions, stopAnalyzer) <- case lang of
                    JP morphaName filterName -> do
                         jpo <- defaultJpOptions
-                        return $ jpo {
+                        (analyzer, stopAnalyzer) <- Resident.buildAnalyzer morphaName
+                        return (jpo {
                           morphaName = morphaName,
+                          morphAnalyzer = analyzer,
                           nodeFilterBuilder = case filterName of
                                                 JFilter.KNP  -> knpFilter
                                                 JFilter.KWJA -> kwjaFilter
                                                 JFilter.NONE -> \_ -> return (\_ _ -> id) 
-                          }
-                   EN -> return defaultEnOptions
+                          }, stopAnalyzer)
+                   EN -> return (defaultEnOptions, return ())
   contents <- case filepath of
                 "-" -> T.getContents
                 _   -> T.readFile filepath
@@ -327,6 +330,8 @@ lightblueMain (Options lang commands style proverName filepath beamW nParse nTyp
       parseSetting = CP.ParseSetting langOptions beamW nParse nTypeCheck nProof ifPurify ifDebug noInference verbose
   -- | Main routine
   lightblueMainLocal commands parseSetting contents
+  -- | Stop the morphological analyzer (if it has been started)
+  stopAnalyzer
   -- | Show execution time
   stop <- Time.getCurrentTime
   if ifTime
