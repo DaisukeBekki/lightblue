@@ -2,7 +2,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 
 {-|
-Module      : Parser.Japanese.CallJuman
+Module      : Parser.Language.Japanese.Juman.CompoundNouns
 Copyright   : (c) Daisuke Bekki, 2024
 Licence     : All right reserved
 Maintainer  : Daisuke Bekki <bekki@is.ocha.ac.jp>
@@ -10,9 +10,8 @@ Stability   : beta
 
 A module for compound nouns in Japanese.
 -}
-module Parser.Language.Japanese.Juman.CallJuman (
-  MorphAnalyzerName(..)
-  , findCompoundNouns
+module Parser.Language.Japanese.Juman.CompoundNouns (
+  findCompoundNouns
   ) where
 
 import Prelude as P
@@ -21,7 +20,6 @@ import qualified Data.Text.Lazy.IO as T   --text
 -- import qualified Shelly as S              -- shelly
 import Parser.CCG
 import qualified Parser.Language.Japanese.Templates as TPL
-import Parser.Language.Japanese.Juman.Resident (MorphAnalyzerName(..)) --lightblue
 import qualified Parser.KWJA as KW        --parserModules
 import qualified Text.Juman as J          --nlp-tools
 

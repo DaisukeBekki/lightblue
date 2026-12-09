@@ -30,7 +30,6 @@ import qualified Data.Map as M         --container
 import qualified Parser.CCG as CCG --(Node, unaryRules, binaryRules, trinaryRules, isCONJ, cat, SimpleText)
 --import qualified Parser.PartialParsing as Partial --lightblue
 import Parser.Language (LangOptions(..)) --lightblue
-import qualified Parser.Language.Japanese.Juman.CallJuman as Juman
 import qualified Parser.Language.Japanese.Lexicon as JP (LexicalItems, purifyText, setupLexicon, emptyCategories)
 import qualified Parser.Language.Japanese.Templates as LT
 import qualified Parser.Language.English.Lexicon as EN (setupLexicon)

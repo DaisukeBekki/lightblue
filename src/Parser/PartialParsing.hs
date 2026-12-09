@@ -24,7 +24,6 @@ import qualified Parser.ChartParser as CP   --lightblue
 import qualified Parser.CCG as CCG --(Node, unaryRules, binaryRules, trinaryRules, isCONJ, cat, SimpleText)
 --import Parser.Language (jpOptions)
 import Parser.LangOptions (defaultJpOptions)
-import qualified Parser.Language.Japanese.Juman.CallJuman as Juman
 
 {- Partial Parsing -}
 

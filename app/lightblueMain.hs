@@ -21,7 +21,6 @@ import qualified Parser.ChartParser as CP
 import qualified Parser.PartialParsing as CP
 import qualified Parser.Language.Japanese.Lexicon as JLEX
 import qualified Parser.Language.Japanese.MyLexicon as JLEX
-import qualified Parser.Language.Japanese.Juman.CallJuman as Juman
 import qualified Parser.Language.Japanese.Juman.Resident as Resident
 import qualified Parser.Language.Japanese.Filter as JFilter
 import Parser.Language.Japanese.Filter.KNPFilter (knpFilter)    --lightblue
@@ -59,7 +58,7 @@ data Command =
   | Test
     deriving (Show, Eq)
 
-data Lang = JP Juman.MorphAnalyzerName JFilter.FilterName | EN deriving (Show, Eq)
+data Lang = JP Resident.MorphAnalyzerName JFilter.FilterName | EN deriving (Show, Eq)
 
 -- | Browser selection for Express mode
 data ExpressBrowser = BrowserDefault | BrowserChrome | BrowserFirefox
@@ -94,7 +93,7 @@ jpParser = JP
     ( long "ma"
       <> short 'm' 
       <> metavar "juman|jumanpp|kwja"
-      <> value Juman.KWJA
+      <> value Resident.KWJA
       <> help "Specify morphological analyzer (default: KWJA)" )
   <*> option auto
     ( long "filter"
@@ -313,7 +312,7 @@ lightblueMain (Options lang commands style proverName filepath beamW nParse nTyp
                    JP morphaName filterName -> do
                         jpo <- defaultJpOptions
                         -- the KWJA filter reads KWJA's analysis (its basic phrase lines)
-                        let morphaName' = if filterName == JFilter.KWJA then Juman.KWJA else morphaName
+                        let morphaName' = if filterName == JFilter.KWJA then Resident.KWJA else morphaName
                         when (morphaName' /= morphaName) $
                           S.hPutStrLn S.stderr "--filter kwja reads KWJA's analysis, so -m kwja is used."
                         (analyzer, stopAnalyzer) <- Resident.buildAnalyzer morphaName'

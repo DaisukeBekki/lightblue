@@ -15,7 +15,7 @@ import GHC.Int                          --base
 import qualified Data.Char as C         --base
 import qualified Data.Text.Lazy as T    --text
 import qualified Parser.CCG as CCG      --lightblue
-import qualified Parser.Language.Japanese.Juman.CallJuman as JU --lightblue
+import qualified Parser.Language.Japanese.Juman.Resident as RS --lightblue
 import qualified Parser.Language.Japanese.Filter as JFilter     --lightblue
 import qualified Parser.KWJA as KW      --parserModules
 
@@ -36,7 +36,7 @@ data LangOptions = JpOptions {
   , longestWordLength :: Int64
   , baseLexicon :: [CCG.Node]
   , jumanDic :: [[T.Text]]
-  , morphaName :: JU.MorphAnalyzerName
+  , morphaName :: RS.MorphAnalyzerName
   , morphAnalyzer :: T.Text -> IO [KW.KWJAData] -- ^ morphological analysis of a sentence
   , nodeFilterBuilder :: [KW.KWJAData] -> T.Text -> IO JFilter.Filter -- ^ filter for CCG nodes, given the morphological analysis
   } | EnOptions { 

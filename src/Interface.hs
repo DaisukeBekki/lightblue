@@ -29,7 +29,6 @@ import qualified Parser.ChartParser as CP
 import qualified Parser.CCG as CCG
 import Parser.Language (LangOptions(..))
 import qualified Parser.Language.Japanese.Lexicon as LEX
-import qualified Parser.Language.Japanese.Juman.CallJuman as Juman
 import qualified Interface.Text as T
 import qualified Interface.TeX as TEX
 import qualified Interface.HTML as HTML

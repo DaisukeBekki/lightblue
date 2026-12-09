@@ -29,7 +29,7 @@ import Parser.CCG as CCG                                        --lightblue
 import Parser.Language (LangOptions(..))       --lightblue
 import qualified Parser.Language.Japanese.MyLexicon as LEX      --lightblue
 import Parser.Language.Japanese.Templates                       --lightblue
-import qualified Parser.Language.Japanese.Juman.CallJuman as JU --lightblue
+import qualified Parser.Language.Japanese.Juman.CompoundNouns as JU --lightblue
 import qualified Parser.Language.Japanese.Filter as JFilter     --lightblue
 import qualified Parser.KWJA as KW                              --parserModules
 import DTS.UDTTdeBruijn as UDTT                                 --lightblue

@@ -32,7 +32,7 @@ import qualified Parser.Language.Japanese.Templates as CCG-- lightblue (verbSR,v
 import qualified Parser.Language.Japanese.MyLexicon as CCG
 import qualified Parser.Language.Japanese.Lexicon as CCG
 import Parser.Language (morphAnalyzer) --lightblue
-import qualified Parser.Language.Japanese.Juman.CallJuman as JU
+import qualified Parser.Language.Japanese.Juman.Resident as JU
 import qualified DTS.DTTdeBruijn as DTS
 import qualified Parser.ABC as ABC
 -- import qualified Interface as I -- lightblue
