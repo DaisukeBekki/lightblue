@@ -18,6 +18,7 @@ module Interface.PrintParseResult (
 import Control.Monad (when,forM_,forM)    --base
 import qualified System.IO as S           --base
 import ListT (toList) --list-t
+import Control.Concurrent.Async (concurrently)   --async
 import qualified Data.Text.Lazy as T      --text
 import qualified Data.Text.Lazy.IO as T   --text
 import Interface                               --lightblue
@@ -70,9 +71,11 @@ printParseResult h style sid noTypeCheck posTagOnly title (SentenceAndParseTrees
       return $ concat labelss'
     return $ concat labelss
 printParseResult h style _ _ _ title (InferenceResults (QueryAndDiagrams psqPos proofDiagramsPos) (QueryAndDiagrams psqNeg proofDiagramsNeg)) = do
+  -- Run the positive and negative proof searches at the same time;
+  -- print their results in the same order as before.
+  (proofDiagramsPos', proofDiagramsNeg') <- concurrently (toList proofDiagramsPos) (toList proofDiagramsNeg)
   S.hPutStrLn h $ interimOf style $ "[Positive proof search query for " ++ title ++ "]"
   T.hPutStrLn h $ printer style $ DTTwN.fromDeBruijnProofSearchQuery psqPos
-  proofDiagramsPos' <- toList proofDiagramsPos
   S.hPutStrLn h $ (show $ length proofDiagramsPos') ++ " proof diagrams found\n"
   forM_ (zip proofDiagramsPos' ([1..]::[Int])) $ \(proofDiagram,kth) -> do
     let title' = "Proof diagram " ++ (show kth) ++ " for " ++ title
@@ -80,7 +83,6 @@ printParseResult h style _ _ _ title (InferenceResults (QueryAndDiagrams psqPos 
     T.hPutStrLn h $ printer style $ fmap DTTwN.fromDeBruijnJudgment proofDiagram
   S.hPutStrLn h $ interimOf style $ "[Negative proof search query for " ++ title ++ "]"
   T.hPutStrLn h $ printer style $ DTTwN.fromDeBruijnProofSearchQuery psqNeg
-  proofDiagramsNeg' <- toList proofDiagramsNeg
   S.hPutStrLn h $ (show $ length proofDiagramsNeg') ++ " proof diagrams found"
   forM_ (zip proofDiagramsNeg' ([1..]::[Int])) $ \(proofDiagram,kth) -> do
     let title' = "Proof diagram " ++ (show kth) ++ " for the negation of " ++ title
