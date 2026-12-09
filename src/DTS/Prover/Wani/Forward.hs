@@ -116,6 +116,7 @@ forEq context term =
                       _ -> D.trace ("forEq ここに来るはずはない") undefined
                     )
                   arEqTypes)
+              _ -> (this, [])
     Nothing -> ([],[])
 
 forwardContext :: Bool ->A.SAEnv -> A.AEnv -> B.Result
@@ -146,7 +147,7 @@ forwardContext eqEnabled sig var =
                 in  sigmaForwarded ++ varForwarded
               )
               context'
-              (L.tails  context'))
+              (L.tails  context')) 
         eqEnabled' = eqEnabled && (or $ map (containEq. A.typefromAJudgment . A.downSide') varsigmaForwarded)
         trees =   
           let eqIntroTree = UDT.Tree QT.Var (A.AJudgment sig var (A.Conclusion $DdB.Con "forwardEqIntro") eqIntro) []
