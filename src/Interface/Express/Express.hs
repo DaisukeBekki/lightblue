@@ -26,6 +26,7 @@ import Text.Julius (juliusFile)
 import  Text.Cassius (cassiusFile)
 import System.Process (createProcess, shell, waitForProcess, CreateProcess(..), StdStream(..))
 import Control.Concurrent (forkIO, threadDelay, myThreadId, ThreadId)
+import Control.Concurrent.MVar (MVar, newEmptyMVar, tryPutMVar, readMVar)
 import System.IO (hPutStrLn, stderr)
 import Control.Exception (catch, IOException, try, SomeException, throwTo)
 import System.Info (os)
@@ -49,7 +50,7 @@ import qualified DTS.TypeChecker as TY
 import qualified Interface.Tree as Tree
 import Interface.Text (SimpleText(..))
 import qualified ListT as LT (ListT, uncons, toList, take)
-import Control.Monad (when)
+import Control.Monad (when, forM)
 import qualified Data.ByteString as BS
 import qualified Data.Store as Store
 
@@ -71,6 +72,56 @@ data TCStatus = TCNotStarted | TCInProgress | TCDone [QT.DTTProofDiagram] | TCFa
 {-# NOINLINE currentParseResultRef #-}
 currentParseResultRef :: IORef (Maybe NLI.ParseResult)
 currentParseResultRef = unsafePerformIO $ newIORef Nothing
+
+-- | One parse tree of the sentence with its type check query and type check diagrams (parse mode)
+data ParsedTree = ParsedTree
+  { ptNode     :: CCG.Node
+  , ptQuery    :: UDTT.TypeCheckQuery
+  , ptDiagrams :: [QT.DTTProofDiagram]
+  }
+
+-- | Where the computation of the parse trees is (parse mode).
+-- | The page will use it to show the progress.
+data ParseStage = StageParsing | StageTypeChecking | StageDone
+  deriving (Eq, Show)
+
+-- | ParseProgress stage done total: done is the number of parse trees whose type check is done,
+-- | total is the number of parse trees (0 while parsing)
+data ParseProgress = ParseProgress ParseStage Int Int
+
+{-# NOINLINE currentParseProgressRef #-}
+currentParseProgressRef :: IORef ParseProgress
+currentParseProgressRef = unsafePerformIO $ newIORef (ParseProgress StageParsing 0 0)
+
+-- | The parse trees of the sentence, computed only once in the background by showExpress.
+-- | The handlers wait for it with readMVar. Left holds an error message.
+{-# NOINLINE currentParsedTreesVar #-}
+currentParsedTreesVar :: MVar (Either TS.Text [ParsedTree])
+currentParsedTreesVar = unsafePerformIO newEmptyMVar
+
+-- | Go through the ParseResult once: parse, then type check each parse tree.
+-- | (A ParseResult holds ListT IO, which runs the parser again each time it is read.)
+computeParsedTrees :: NLI.ParseResult -> IO [ParsedTree]
+computeParsedTrees (NLI.SentenceAndParseTrees _ parseTrees) = do
+  setProgress (ParseProgress StageParsing 0 0)
+  trees <- LT.toList parseTrees
+  let total = length trees
+  hPutStrLn stderr $ "[Express] " ++ show total ++ " parse trees found; type checking"
+  parsed <- forM (zip [0..] trees) $ \(i, NLI.ParseTreeAndFelicityChecks node _ tcq tcResults) -> do
+    setProgress (ParseProgress StageTypeChecking i total)
+    diagrams <- map fst <$> LT.toList tcResults
+    hPutStrLn stderr $ "[Express] type checked " ++ show (i+1) ++ "/" ++ show total
+    return (ParsedTree node tcq diagrams)
+  setProgress (ParseProgress StageDone total total)
+  return parsed
+  where setProgress = atomicWriteIORef currentParseProgressRef
+computeParsedTrees _ = do
+  atomicWriteIORef currentParseProgressRef (ParseProgress StageDone 0 0)
+  return []
+
+-- | Wait until the parse trees are computed
+waitParsedTrees :: IO (Either TS.Text [ParsedTree])
+waitParsedTrees = readMVar currentParsedTreesVar
 
 {-# NOINLINE currentDiscourseNodesRef #-}
 currentDiscourseNodesRef :: IORef (Maybe [SentenceProgress])
@@ -706,6 +757,13 @@ showExpress dsp mBrowser ps initialParseResult = do
   atomicWriteIORef currentParseResultRef (Just initialParseResult)
   setDisplaySetting dsp
   setParseSetting ps
+  -- Compute the parse trees once, in the background, while the server starts
+  _ <- forkIO $ do
+    r <- try (computeParsedTrees initialParseResult)
+    _ <- tryPutMVar currentParsedTreesVar $ case r of
+           Right trees -> Right trees
+           Left e -> Left (TS.pack $ show (e :: SomeException))
+    return ()
 
   serveExpress mBrowser "/parsing"
 
@@ -742,9 +800,13 @@ getParsingR = do
           let text_sen = case pr of
                            NLI.SentenceAndParseTrees sentence _ -> sentence
                            _ -> T.empty
-          -- tabs個のnode
-          -- parseSentence' :: NLI.ParseResult -> IO ([CCG.Node])
-          nodes <- liftIO $ L.parseSentence' pr
+          -- The parse trees computed once by showExpress
+          eTrees <- liftIO waitParsedTrees
+          let trees = either (const []) id eTrees
+              nodes = map ptNode trees
+          case eTrees of
+            Left err -> liftIO $ hPutStrLn stderr $ "[Express] parsing failed: " ++ TS.unpack err
+            Right _ -> return ()
 
           -- 各 node ごとの葉ノードを取得
           let leafNodesList = map CCG.getLeafNodesFromNode nodes
@@ -755,13 +817,9 @@ getParsingR = do
           let numTabs = Prelude.length nodes
           let tabs = [1..numTabs]
 
-          -- tabs個のType Check Query
-          -- parseSentenceForQuery :: NLI.ParseResult -> IO ([UDTT.TypeCheckQuery])
-          tcqs <- liftIO $ L.parseSentenceForQuery pr
-     
-          -- tcds 
-          -- parseSentenceForDiagram :: NLI.ParseResult -> IO ([[QT.DTTProofDiagram]])
-          tcds <- liftIO $ L.parseSentenceForDiagram pr
+          -- tabs個のType Check Query と Type Check Diagram
+          let tcqs = map ptQuery trees
+              tcds = map ptDiagrams trees
 
           let tcdLengths = Prelude.map Prelude.length tcds
           liftIO $ putStrLn $ "length: " ++ show tcdLengths
@@ -1508,8 +1566,8 @@ getExportSemTextR = do
   mpr <- liftIO $ readIORef currentParseResultRef
   case mpr of
     Nothing -> sendResponse (TypedContent "text/plain" (toContent ("ParseResult is not set" :: TS.Text)))
-    Just pr -> do
-      nodes <- liftIO $ L.parseSentence' pr
+    Just _ -> do
+      nodes <- liftIO $ map ptNode . either (const []) id <$> waitParsedTrees
       mTab <- lookupGetParam "tab"
       let parseInt :: TS.Text -> Maybe Int
           parseInt = readMaybe . TS.unpack
@@ -1532,8 +1590,8 @@ getExportSemR = do
   mpr <- liftIO $ readIORef currentParseResultRef
   case mpr of
     Nothing -> sendResponse (TypedContent "text/plain" (toContent ("ParseResult is not set" :: TS.Text)))
-    Just pr -> do
-      nodes <- liftIO $ L.parseSentence' pr
+    Just _ -> do
+      nodes <- liftIO $ map ptNode . either (const []) id <$> waitParsedTrees
       mTab <- lookupGetParam "tab"
       let parseInt :: TS.Text -> Maybe Int
           parseInt = readMaybe . TS.unpack
