@@ -1,0 +1,35 @@
+/* Parsing view: dark navy background, each section on a rounded white panel */
+#parsing-view
+  background-color: #0b2140;
+  min-height: 100vh;
+  box-sizing: border-box;
+
+/* Tabs on the navy background */
+#parsing-view .tab-wrap:after
+  background: #ffffff;
+#parsing-view .tab-label
+  background: rgba(255,255,255,0.22);
+  color: #ffffff;
+#parsing-view .tab-switch:checked+.tab-label
+  background: #ffffff;
+  color: #002b5c;
+  text-shadow: none;
+#parsing-view .tab-switch:checked+.tab-label+.tab-content
+  padding: 16px 0;
+  box-shadow: none;
+  background: transparent;
+
+/* Section panels */
+#parsing-view .panel
+  background: #ffffff;
+  border-radius: 14px;
+  padding: 12px 20px 20px;
+  margin-bottom: 18px;
+  box-shadow: 0 4px 14px rgba(0,0,0,0.35);
+#parsing-view .panel:last-child
+  margin-bottom: 0;
+#parsing-view .panel.tab-leaves
+  margin-top: 0;
+  border-top: none;
+#parsing-view .panel .tab-node, #parsing-view .panel.tab-tcq, #parsing-view .panel.tab-tcd
+  padding-bottom: 20px;

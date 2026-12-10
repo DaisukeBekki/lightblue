@@ -872,19 +872,20 @@ getParsingR = do
                       <label for="TAB-#{tabNum}" class=#{tabClass}>#{tabNum} (score: #{score})
                       <div class="tab-content">
                         $if WE.lexicalItemsPosition dsp == WE.LexTop
-                          <div class="tab-leaves">
+                          <div class="panel tab-leaves">
                             <h2>Lexical Items
                             <div .leaf-node-list :WE.leafVertical dsp:.vertical>
                               $forall leaf <- leafNodes
                                 <div .leaf-node-item>^{WE.widgetizeWith dsp leaf}
-                        <div class="tab-node">
-                          <h1>Syntactic Structures
-                        <div class="tab-node-content">
-                          <div .tab-node-inner>^{WE.widgetizeWith dsp node}
-                        <div class="tab-tcq">
+                        <div class="panel">
+                          <div class="tab-node">
+                            <h1>Syntactic Structures
+                          <div class="tab-node-content">
+                            <div .tab-node-inner>^{WE.widgetizeWith dsp node}
+                        <div class="panel tab-tcq">
                           <h1>Type Check Query
                           <div class="tab-tcq-content">^{WE.widgetizeWith dsp tcq}
-                        <div class="tab-tcd">
+                        <div class="panel tab-tcd">
                           <h1>Type Check Diagram
                           $if Data.List.null tcdList
                             <p .error-message>⚠️ Type Check Failed... ⚠️
@@ -892,7 +893,7 @@ getParsingR = do
                             <div class="tab-tcds-content">
                               <div .tab-tcds-inner>^{Prelude.mapM_ (WE.widgetizeWith dsp) $ tcdList}
                         $if WE.lexicalItemsPosition dsp == WE.LexBottom
-                          <div class="tab-leaves">
+                          <div class="panel tab-leaves">
                             <h2>Lexical Items
                             <div .leaf-node-list :WE.leafVertical dsp:.vertical>
                               $forall leaf <- leafNodes
@@ -1054,6 +1055,7 @@ myDesign = do
     toWidget $(cassiusFile "src/Interface/Express/templates/proofsearch.cassius")
     toWidget $(cassiusFile "src/Interface/Express/templates/toast.cassius")
     toWidget $(luciusFile "src/Interface/Express/templates/progress.lucius")
+    toWidget $(cassiusFile "src/Interface/Express/templates/panels.cassius")
 
 -- julius file for javascript
 myFunction :: Widget
