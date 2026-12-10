@@ -857,12 +857,12 @@ getParsingR = do
                     <div class="toggle-group">
                       <label for="cat-toggle" id="catbtn" class="toggle">cat
                       <label for="sem-toggle" id="sembtn" class="toggle">sem
-                      <a href=@{ShutdownR} class="btn-shutdown">終了</a>
+                      <a href=@{ShutdownR} class="btn-shutdown">終了
 
                 <input type="checkbox" id="cat-toggle" :catChecked:checked/>
                 <input type="checkbox" id="sem-toggle" :semChecked:checked/>
 
-                <div id="span-preview-title" class="span-preview-title"></div>
+                <div id="span-preview-title" class="span-preview-title">
                 <div id="span-preview-list" class="span-preview-list">
 
                 <div class="container-tab">
