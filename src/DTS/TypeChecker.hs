@@ -50,7 +50,7 @@ typeInfer prover verbose tiq@(UDTTdB.TypeInferQuery sig ctx trm) = do
         let msg = T.concat [T.pack (show i), " is out of bound in the context: ", toText ctx]
         when verbose $ lift $ T.hPutStrLn S.stderr msg
         fail $ T.unpack msg
-      return' verbose $ Tree QT.Var (DTTdB.Judgment sig ctx (DTTdB.Var i) (ctx!!i)) []
+      return' verbose $ Tree QT.Var (DTTdB.Judgment sig ctx (DTTdB.Var i) (DTTdB.shiftIndices (ctx!!i) (i+1) 0)) []
     UDTTdB.Con t -> do
       let termAs = snd $ unzip $ filter (\(key,_) -> key == t) sig
       if termAs == []
@@ -87,7 +87,7 @@ typeInfer prover verbose tiq@(UDTTdB.TypeInferQuery sig ctx trm) = do
       let (DTTdB.Pi termA termB) = typeM
       diagramN <- typeCheck' $ UDTTdB.Judgment sig ctx termN termA
       let termN' = DTTdB.trm $ node diagramN
-          termB' = DTTdB.betaReduce $ DTTdB.subst termB termN' 0
+          termB' = DTTdB.betaReduce $ (DTTdB.shiftIndices (DTTdB.subst termB (DTTdB.shiftIndices termN' 1 0) 0) (-1) 0)
       return' verbose $ Tree QT.PiE (DTTdB.Judgment sig ctx (DTTdB.App termM' termN') termB') [diagramM, diagramN]
     UDTTdB.Sigma termA termB -> do
       diagramA <- typeInfer' $ UDTTdB.TypeInferQuery sig ctx termA
@@ -120,7 +120,7 @@ typeInfer prover verbose tiq@(UDTTdB.TypeInferQuery sig ctx trm) = do
           typeM' = DTTdB.typ $ node diagramM
       guard $ case typeM' of (DTTdB.Sigma _ _) -> True; _ -> False
       let (DTTdB.Sigma _ termB) = typeM'
-          termB' = DTTdB.betaReduce $ DTTdB.subst termB (DTTdB.Proj DTTdB.Fst termM') 0
+          termB' = DTTdB.betaReduce $ DTTdB.shiftIndices (DTTdB.subst termB (DTTdB.shiftIndices (DTTdB.Proj DTTdB.Fst termM') 1 0) 0) (-1) 0
       return' verbose $ Tree QT.SigmaE (DTTdB.Judgment sig ctx (DTTdB.Proj DTTdB.Snd termM') termB') [diagramM]
     UDTTdB.Disj termA termB -> do
       diagramA <- typeCheck' $ UDTTdB.Judgment sig ctx termA DTTdB.Type
@@ -234,7 +234,7 @@ typeCheck prover verbose tcq@(UDTTdB.Judgment sig ctx trm typ) = do
       diagramM <- typeCheck' $ UDTTdB.Judgment sig ctx termM termA
       let termM' = DTTdB.trm $ node diagramM
           termA' = DTTdB.typ $ node diagramM
-          termB' = DTTdB.betaReduce $ DTTdB.subst termB termM' 0
+          termB' = DTTdB.betaReduce $ DTTdB.shiftIndices (DTTdB.subst termB (DTTdB.shiftIndices termM' 1 0) 0) (-1) 0
       diagramN <- typeCheck' $ UDTTdB.Judgment sig ctx termN termB'
       let termN' = DTTdB.trm $ node diagramN
       return' verbose $ Tree QT.SigmaE (DTTdB.Judgment sig ctx (DTTdB.Pair termM' termN') (DTTdB.Sigma termA' termB')) [diagramM,diagramN]
