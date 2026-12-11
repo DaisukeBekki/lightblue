@@ -775,7 +775,13 @@ getShutdownR = do
   case mTid of
     Just tid -> liftIO $ forkIO (threadDelay 100000 >> throwTo tid ExitSuccess) >> return ()
     Nothing  -> return ()
-  defaultLayout $ return ()
+  defaultLayout $ do
+    setTitle "lightblue: shut down"
+    [whamlet|
+      <div style="max-width:640px; margin:80px auto; text-align:center; font-family:Arial, sans-serif;">
+        <h2>The server has been shut down.
+        <p>You can close this tab.
+    |]
 
 getParsingR :: Handler Html
 getParsingR = do
