@@ -138,7 +138,7 @@ optionParser =
                  (progDesc "Local options: [-o|--output tree|postag] (The default values: -o tree)" ))
       <> command "jsem"
            (info jsemOptionParser
-                 (progDesc "Local options: [--jsemid <int>] [--nSample <int>] (The default values:)" ))
+                 (progDesc "Local options: [--jsemid <string>] [--nsample <int>] (The default values: --jsemid all --nsample -1)" ))
       <> command "numeration"
            (info (pure Numeration)
                  (progDesc "Shows all the lexical items in each of the numeration for the inupt sentences." ))
