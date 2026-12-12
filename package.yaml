@@ -146,3 +146,8 @@ tests:
     main:         testTypeChecker.hs
     ghc-options:  [-threaded, -rtsopts, -with-rtsopts=-N]
     dependencies: lightblue
+  waniSigmaForward:
+    source-dirs:  test/Wani
+    main:         testSigmaForward.hs
+    ghc-options:  [-threaded, -rtsopts, -with-rtsopts=-N]
+    dependencies: lightblue
