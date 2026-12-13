@@ -169,7 +169,10 @@ deduceWithSubGoalset (WB.SubGoalSet rule maybeTree subgoals dSide) depth setting
     let deduceWithAntecedentsAndSubGoal subgoal results= 
             case subgoalToGoalWithAntecedents results subgoal depth setting of
                 M.Just goal -> 
-                    let disjUsed = if rule /= QT.DisjE then [] else (maybe [] (\tree -> [A.typefromAJudgment $ A.downSide' tree]) maybeTree)
+                    let disjUsed = if rule /= QT.DisjE then [] else
+                          case subgoals of
+                            (_ : WB.SubGoal (WB.Goal lSig lVar (M.Just lTerm) _) _ _ _ : _) -> [((lSig, lVar), lTerm)]
+                            _ -> maybe [] (\tree -> let j = A.downSide' tree in [(A.envfromAJudgment j, A.termfromAJudgment j)]) maybeTree
                         setting' = setting{WB.sStatus = (WB.sStatus setting){WB.usedDisJoint = disjUsed++(WB.usedDisJoint$WB.sStatus setting),WB.allProof = applyAllProofPolicy (WB.allProofPolicyFromSubGoal subgoal) (WB.allProof $ WB.sStatus setting)}}
                     in 
                     deduce' goal depth setting' >>= \newResult -> return (map (\tree -> (newResult{WB.trees = [tree]}):results) (L.nub $ WB.trees newResult))
