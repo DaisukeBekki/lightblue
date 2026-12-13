@@ -1328,9 +1328,30 @@ enumElim goal setting =
                     in ((maybeTerm,label),maybeTree')
                   )
                   constsInArrowType'
-              subgoalsets = 
+              hypJudgmentsFor t = filter (\j -> length (A.partialSubstSetaTerm (A.typefromAJudgment j) (A.aVar 0) t) > 1) (map A.downSide' forwardedTree)
+              candidates = map (\c -> (c, True)) constsInArrowType ++ (if not isDeduce then [] else
                   concatMap
-                  (\((maybeMTerm,label),maybeTree) -> 
+                    (\((t,enum),tree) ->
+                      case enum of
+                        A.ArrowEnum lab _ ->
+                          if not (any (\((mt,_),_) -> mt == M.Just t) constsInArrowType) && not (null (hypJudgmentsFor t))
+                            then [(((M.Just t, lab), M.Just tree), False)]
+                            else []
+                        _ -> [])
+                    enumTermTypePairs)
+              pTermCandidates maybeMTerm maybeHyp =
+                case (maybeMTerm, maybeHyp) of
+                  (M.Nothing, M.Nothing) -> [A.ArrowLam arrowType]
+                  (M.Just mTerm', M.Nothing) -> map A.ArrowLam (A.partialSubstSetaTerm arrowType (A.aVar 0) mTerm')
+                  (M.Just mTerm', M.Just hJ) ->
+                    let hType = A.typefromAJudgment hJ
+                        hypParts = filter (/= hType) (A.partialSubstSetaTerm hType (A.aVar 0) mTerm')
+                        goalParts = A.partialSubstSetaTerm (A.shiftIndices arrowType 1 0) (A.aVar 1) (A.shiftIndices mTerm' 1 0)
+                    in concatMap (\hp -> map (\gp -> A.ArrowLam (A.dt2Arrow (A.arrow2DT (A.Arrow [hp] gp)))) goalParts) hypParts
+                  _ -> []
+              subgoalsets =
+                  concatMap
+                  (\(((maybeMTerm,label),maybeTree),fromGoal) ->
                     case (filter (\enum -> case enum of (A.ArrowEnum a _) -> a==label; _-> False) possibleEnums) of 
                       [(A.ArrowEnum _ constLst)] -> 
                         let mType = A.ArrowEnum label constLst
@@ -1338,17 +1359,21 @@ enumElim goal setting =
                             mSubGoal = WB.SubGoal (WB.Goal sig var mTerm [mType]) [] (M.Nothing,M.Nothing) (WB.oneProofIfTerm mTerm WB.AllProof)
                             dSideSubstLst = map (\num -> WB.SubstSet [] (WB.generatedTempTerm (sig,arrowType) (T.pack $ show num)) num) [0..((length constLst) + 1)]
                             dSideSubstLstTerms = map (\(WB.SubstSet _ term _) -> term) dSideSubstLst
-                            dSide = A.AJudgment sig var (A.ArrowCase (dSideSubstLstTerms !! ((length dSideSubstLstTerms) - 2)) (dSideSubstLstTerms !! ((length dSideSubstLstTerms) - 1)) (reverse $ init $ init $ dSideSubstLstTerms)) arrowType
-                            pTerms = map (\t -> A.ArrowLam t) (maybe [arrowType] (\mTerm -> A.partialSubstSetaTerm arrowType (A.aVar 0) mTerm) maybeMTerm)
+                            caseTerm = A.ArrowCase (dSideSubstLstTerms !! ((length dSideSubstLstTerms) - 2)) (dSideSubstLstTerms !! ((length dSideSubstLstTerms) - 1)) (reverse $ init $ init $ dSideSubstLstTerms)
                             pType = A.Arrow [mType] A.aType
-                            mpnGoalWithPterm pTerm = 
-                              (mSubGoal, (WB.SubGoal (WB.Goal sig var (M.Just pTerm) [pType]) [] (M.Nothing,M.Nothing) WB.OneProof),
-                                (map 
-                                  (\((a,maybeN),num) -> WB.SubGoal (WB.Goal sig var maybeN [A.betaReduce (A.ArrowApp pTerm (A.ArrowConst label num a))]) [] (M.Nothing,M.Nothing) (WB.oneProofIfTerm maybeN WB.AllProof)) 
-                                  (if isDeduce then zip (map (\const -> (const,M.Nothing)) constLst) [0..] else zip (zip constLst (map M.Just (tail $ tail termsInProofTerm))) [0..])
-                                ))
-                        in map (\pterm -> let (mSubgoal,pSubgoal,nSubgoals) = mpnGoalWithPterm pterm in WB.SubGoalSet QT.EnumE maybeTree (mSubgoal:(pSubgoal:nSubgoals)) (dSide,dSideSubstLst)) pTerms 
+                            hypChoices =
+                              (if fromGoal then [M.Nothing] else [])
+                              ++ (if isDeduce then maybe [] (\t -> map M.Just (hypJudgmentsFor t)) maybeMTerm else [])
+                            mkSubgoalset maybeHyp pTerm =
+                              let pSubGoal = WB.SubGoal (WB.Goal sig var (M.Just pTerm) [pType]) [] (M.Nothing,M.Nothing) WB.OneProof
+                                  nSubGoals =
+                                    map
+                                      (\((a,maybeN),num) -> WB.SubGoal (WB.Goal sig var maybeN [A.betaReduce (A.ArrowApp pTerm (A.ArrowConst label num a))]) [] (M.Nothing,M.Nothing) (WB.oneProofIfTerm maybeN WB.AllProof))
+                                      (if isDeduce then zip (map (\const -> (const,M.Nothing)) constLst) [0..] else zip (zip constLst (map M.Just (tail $ tail termsInProofTerm))) [0..])
+                                  dSide = A.AJudgment sig var (maybe caseTerm (\hJ -> A.ArrowApp caseTerm (A.termfromAJudgment hJ)) maybeHyp) arrowType
+                              in WB.SubGoalSet QT.EnumE maybeTree (mSubGoal:(pSubGoal:nSubGoals)) (dSide,dSideSubstLst)
+                        in concatMap (\maybeHyp -> map (mkSubgoalset maybeHyp) (pTermCandidates maybeMTerm maybeHyp)) hypChoices
                       _ -> []
                     )
-                  (constsInArrowType)--(D.trace ((show possibleEnums) ++ " arrrowtype "++(show arrowType)++ "constsInArrowType" ++ (show constsInArrowType)) constsInArrowType)
+                  candidates
           in return (subgoalsets,"")
