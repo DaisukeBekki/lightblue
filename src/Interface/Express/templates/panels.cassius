@@ -38,3 +38,7 @@
 #parsing-view .container-tab
   padding: 0 20px;
   box-sizing: border-box;
+
+/* Section underlines in the blue of the top bar (.header in parsing.cassius) instead of the yellow of common.cassius */
+#parsing-view h2, .parsing-progress h2
+  border-bottom-color: #002b5c;
