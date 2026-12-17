@@ -46,7 +46,7 @@ import qualified JSeM as JSeM                         --jsem
 import qualified ML.Exp.Classification.Bounded as NLP --nlp-tools
 import qualified DTS.Prover.Oracle.Oracle as Oracle
 
-data Options = Options Lang Command I.Style NLI.ProverName FilePath Int Int Int Int Int Int Bool Bool Bool Bool (Maybe Int) Bool Bool Bool (Maybe ExpressBrowser) (Maybe LexicalPos) Bool (Maybe FilePath) Bool
+data Options = Options Lang Command I.Style NLI.ProverName FilePath Int Int Int Int Int Int Bool Bool Bool Bool (Maybe Int) Bool Bool Bool (Maybe ExpressBrowser) (Maybe LexicalPos) Bool Bool (Maybe FilePath) Bool
 
 data Command =
   Parse I.ParseOutput
@@ -258,6 +258,9 @@ optionParser =
     <*> switch 
       ( long "enableOracle"
       <> help "Enable Oracle if specified" )
+    <*> switch
+      ( long "enableOovOracle"
+      <> help "Enable OOV-capable Oracle using Japanese BERT + hyperbolic cones (implies --enableOracle)" )
     <*> optional (strOption
       ( long "oracleEmbedding"
       <> metavar "FILEPATH"
@@ -306,7 +309,7 @@ main = customExecParser p opts >>= lightblueMain
         p = prefs showHelpOnEmpty
 
 lightblueMain :: Options -> IO ()
-lightblueMain (Options lang commands style proverName filepath beamW nParse nTypeCheck nProof maxDepth maxTime noTypeCheck noInference ifTime verbose mDepth noShowCat noShowSem leafVertical mExpressBrowser mLexPos enableOracle mOracleEmbedding enableNegativeOracle) = do
+lightblueMain (Options lang commands style proverName filepath beamW nParse nTypeCheck nProof maxDepth maxTime noTypeCheck noInference ifTime verbose mDepth noShowCat noShowSem leafVertical mExpressBrowser mLexPos enableOracle enableOovOracle mOracleEmbedding enableNegativeOracle) = do
   start <- Time.getCurrentTime
   langOptions <- case lang of
                    JP morphaName filterName -> do
@@ -337,9 +340,11 @@ lightblueMain (Options lang commands style proverName filepath beamW nParse nTyp
     -- | Parse command
     -- |
     lightblueMainLocal (Parse output) parseSetting contents = do
-      maybeOracle <- if enableOracle
-                then Just <$> Oracle.oracleBuilder mOracleEmbedding
-                else return Nothing
+      maybeOracle <- if enableOovOracle
+                then Just <$> Oracle.oovOracleBuilder mOracleEmbedding
+                else if enableOracle
+                  then Just <$> Oracle.oracleBuilder mOracleEmbedding
+                  else return Nothing
       let handle = S.stdout
           prover = NLI.getProver proverName $ QT.defaultProofSearchSetting {
             QT.maxDepth = (Just maxDepth),
@@ -380,9 +385,11 @@ lightblueMain (Options lang commands style proverName filepath beamW nParse nTyp
     -- | JSeM command
     -- 
     lightblueMainLocal (JSeM jsemID nSample) parseSetting contents = do
-      maybeOracle <- if enableOracle
-                then Just <$> Oracle.oracleBuilder mOracleEmbedding
-                else return Nothing
+      maybeOracle <- if enableOovOracle
+                then Just <$> Oracle.oovOracleBuilder mOracleEmbedding
+                else if enableOracle
+                  then Just <$> Oracle.oracleBuilder mOracleEmbedding
+                  else return Nothing
       parsedJSeM <- J.xml2jsemData $ T.toStrict contents
       let parsedJSeM'
             | jsemID == "all" = parsedJSeM
