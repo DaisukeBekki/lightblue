@@ -24,7 +24,7 @@ import qualified Interface.Express.WidgetExpress as WE
 import qualified DTS.NaturalLanguageInference as NLI
 import Text.Julius (juliusFile)
 import  Text.Cassius (cassiusFile)
-import System.Process (callCommand)
+import System.Process (createProcess, shell, waitForProcess, CreateProcess(..), StdStream(..))
 import Control.Concurrent (forkIO, threadDelay, myThreadId, ThreadId)
 import System.IO (hPutStrLn, stderr)
 import Control.Exception (catch, IOException, try, SomeException, throwTo)
@@ -352,8 +352,14 @@ serveExpress mBrowser startPath = do
   let port = 3000
       url = "http://localhost:" ++ show port ++ startPath
   putStrLn $ "Starting Yesod server on " ++ url
+  -- The browser command must not inherit stdin: the input text may be read lazily from stdin
+  -- after this point, and a child that reads stdin (e.g. xdg-open) would take it away.
   _ <- forkIO $ do
-    callCommand (openBrowserCommand mBrowser url) `catch` \e -> do
+    (do (_, _, _, ph) <- createProcess (shell (openBrowserCommand mBrowser url)) { std_in = NoStream }
+        ec <- waitForProcess ph
+        when (ec /= ExitSuccess) $
+          hPutStrLn stderr $ "Failed to open browser: " ++ show ec
+      ) `catch` \e -> do
       hPutStrLn stderr $ "Failed to open browser: " ++ show (e :: IOException)
   warp port App
 
