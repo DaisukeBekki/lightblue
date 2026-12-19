@@ -79,12 +79,15 @@ defaultParseSettingForInference = do
   return $ CP.ParseSetting jpOptions 24 1 1 5 True Nothing False False
 
 
--- beamとsentenceのみ用いてchartを得る
-parse :: Int           -- ^ The beam width
+-- ParseSetting（無ければ既定値）と beam と sentence を用いて chart を得る
+parse :: Maybe CP.ParseSetting -- ^ The ParseSetting given on the command line, if any
+          -> Int           -- ^ The beam width
           -> T.Text        -- ^ A sentence to be parsed
           -> IO CP.Chart   -- ^ The resulting CYK-chart
-parse beam sentence = do
-    useOnlybeamParseSetting <- trace ("useOnlybeamParseSetting") defaultParseSetting' beam
+parse mps beam sentence = do
+    useOnlybeamParseSetting <- case mps of
+      Just ps -> return $ ps { CP.beamWidth = beam }
+      Nothing -> trace ("useOnlybeamParseSetting") defaultParseSetting' beam
     chart <- trace ("chart") CP.parse useOnlybeamParseSetting sentence 
     return chart
 
