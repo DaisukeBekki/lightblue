@@ -331,13 +331,13 @@ instance Widgetizable UDWN.Preterm where
           <mo>[
           <mtable style="text-align: left;">
             <mtr style="text-align: left;">
-              <mtd columnalign="left">
+              <mtd columnalign="left" style="text-align: left;">
                 <mrow>
                   ^{widgetize vname}
                   <mo>:
                   ^{widgetize a}
             <mtr style="text-align: left;">
-              <mtd columnalign="left">
+              <mtd columnalign="left" style="text-align: left;">
                 <mpadded height='-0.5em'>^{widgetize b}
           <mo>]
         |]
@@ -504,14 +504,14 @@ instance Widgetizable DWN.Preterm where
         <mrow>
           <mo>[
           <mtable style="text-align: left;">
-            <mtr style="text-align: left";>
-              <mtd columnalign="left">
+            <mtr style="text-align: left;">
+              <mtd columnalign="left" style="text-align: left;">
                 <mrow>
                   ^{widgetize vname}
                   <mo>:
                   ^{widgetize a}
-            <mtr style="text-align: left";>
-              <mtd columnalign="left">
+            <mtr style="text-align: left;">
+              <mtd columnalign="left" style="text-align: left;">
                 <mpadded height='-0.5em'>^{widgetize b}
           <mo>]
         |]
