@@ -24,9 +24,11 @@ import qualified Interface.Express.WidgetExpress as WE
 import qualified DTS.NaturalLanguageInference as NLI
 import Text.Julius (juliusFile)
 import  Text.Cassius (cassiusFile)
+import Text.Lucius (luciusFile)
 import System.Process (createProcess, shell, waitForProcess, CreateProcess(..), StdStream(..))
 import Control.Concurrent (forkIO, threadDelay, myThreadId, ThreadId)
-import Control.Concurrent.MVar (MVar, newEmptyMVar, tryPutMVar, readMVar)
+import Control.Concurrent.MVar (MVar, newEmptyMVar, tryPutMVar, readMVar, tryReadMVar)
+import Data.Time.Clock (UTCTime, getCurrentTime, diffUTCTime)
 import System.IO (hPutStrLn, stderr)
 import Control.Exception (catch, IOException, try, SomeException, throwTo)
 import System.Info (os)
@@ -95,6 +97,11 @@ currentParseProgressRef = unsafePerformIO $ newIORef (ParseProgress StageParsing
 
 -- | The parse trees of the sentence, computed only once in the background by showExpress.
 -- | The handlers wait for it with readMVar. Left holds an error message.
+-- | When the computation of the parse trees started
+{-# NOINLINE currentParseStartRef #-}
+currentParseStartRef :: IORef (Maybe UTCTime)
+currentParseStartRef = unsafePerformIO $ newIORef Nothing
+
 {-# NOINLINE currentParsedTreesVar #-}
 currentParsedTreesVar :: MVar (Either TS.Text [ParsedTree])
 currentParsedTreesVar = unsafePerformIO newEmptyMVar
@@ -103,6 +110,7 @@ currentParsedTreesVar = unsafePerformIO newEmptyMVar
 -- | (A ParseResult holds ListT IO, which runs the parser again each time it is read.)
 computeParsedTrees :: NLI.ParseResult -> IO [ParsedTree]
 computeParsedTrees (NLI.SentenceAndParseTrees _ parseTrees) = do
+  getCurrentTime >>= atomicWriteIORef currentParseStartRef . Just
   setProgress (ParseProgress StageParsing 0 0)
   trees <- LT.toList parseTrees
   let total = length trees
@@ -347,6 +355,7 @@ normalizeSignature =
 
 mkYesod "App" [parseRoutes|
 /parsing ParsingR GET
+/parsing/progress ParsingProgressR GET
 /inference InferenceR GET
 /inference/progress InfProgressR GET
 /inference/col InfColR GET
@@ -800,6 +809,9 @@ getParsingR = do
           let text_sen = case pr of
                            NLI.SentenceAndParseTrees sentence _ -> sentence
                            _ -> T.empty
+          -- While the parse trees are being computed, show the progress page instead
+          mDone <- liftIO $ tryReadMVar currentParsedTreesVar
+          when (maybe True (const False) mDone) $ parsingInProgressPage text_sen >>= sendResponse
           -- The parse trees computed once by showExpress
           eTrees <- liftIO waitParsedTrees
           let trees = either (const []) id eTrees
@@ -889,6 +901,43 @@ getParsingR = do
             myDesign
             myFunction
  
+-- | The page shown while the parse trees are being computed.
+-- | express.julius (initParsingProgress) polls /parsing/progress and reloads /parsing when they are ready.
+parsingInProgressPage :: T.Text -> Handler Html
+parsingInProgressPage text_sen = defaultLayout $ do
+  setTitle "lightblue: parsing"
+  [whamlet|
+    <div #parsing-progress .parsing-progress>
+      <h2>Parsing
+      <p .parsing-progress-sentence>#{text_sen}
+      <div .progress-track>
+        <div #progress-bar .progress-bar .indeterminate>
+      <p #progress-status .parsing-progress-status>Starting
+  |]
+  myDesign
+  myFunction
+
+-- | JSON: how far the computation of the parse trees is
+getParsingProgressR :: Handler Value
+getParsingProgressR = do
+  ParseProgress stage done total <- liftIO $ readIORef currentParseProgressRef
+  mDone <- liftIO $ tryReadMVar currentParsedTreesVar
+  mStart <- liftIO $ readIORef currentParseStartRef
+  now <- liftIO getCurrentTime
+  let elapsed :: Double
+      elapsed = maybe 0 (\t -> realToFrac (diffUTCTime now t)) mStart
+      stageName :: TS.Text
+      stageName = case stage of
+                    StageParsing      -> "parsing"
+                    StageTypeChecking -> "typecheck"
+                    StageDone         -> "done"
+  return $ object [ "stage" .= stageName
+                  , "done" .= done
+                  , "total" .= total
+                  , "elapsed" .= elapsed
+                  , "finished" .= maybe False (const True) mDone
+                  ]
+
 -- JSON: span parse results
 getSpanR :: Handler Value
 getSpanR = do
@@ -1004,6 +1053,7 @@ myDesign = do
     toWidget $(cassiusFile "src/Interface/Express/templates/inference.cassius")
     toWidget $(cassiusFile "src/Interface/Express/templates/proofsearch.cassius")
     toWidget $(cassiusFile "src/Interface/Express/templates/toast.cassius")
+    toWidget $(luciusFile "src/Interface/Express/templates/progress.lucius")
 
 -- julius file for javascript
 myFunction :: Widget
