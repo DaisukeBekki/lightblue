@@ -19,7 +19,7 @@ import qualified Data.Text.Lazy as T    --text
 import qualified Data.Text.Lazy.IO as T --text
 import qualified Parser.CCG as CCG      --lightblue
 import Parser.Language (LangOptions(..)) --lightblue
-import qualified Parser.Language.Japanese.Juman.CallJuman as JU --lightblue
+import qualified Parser.Language.Japanese.Juman.Resident as RS  --lightblue
 import qualified Parser.Language.Japanese.Filter as JFilter     --lightblue
 import qualified Parser.Language.Japanese.Lexicon as JLEX
 import qualified Parser.Language.Japanese.MyLexicon as JLEX
@@ -36,8 +36,9 @@ defaultJpOptions = do
     , longestWordLength = 23
     , baseLexicon = JLEX.myLexicon
     , jumanDic = map (T.split (=='\t')) $ T.lines jumandicData
-    , morphaName = JU.JUMANPP
-    , nodeFilterBuilder = \_ -> return (\_ _ -> id)
+    , morphaName = RS.JUMANPP
+    , morphAnalyzer = \s -> RS.withAnalyzer RS.JUMANPP (\an -> RS.analyze an s) -- starts JUMAN++ for each sentence
+    , nodeFilterBuilder = \_ _ -> return (\_ _ -> id)
     } 
 
 defaultEnOptions :: LangOptions
@@ -47,5 +48,5 @@ defaultEnOptions = EnOptions {
   , punctuations = ","
   , periods = "."
   , longestWordLength = 23
-  , nodeFilterBuilder = \_ -> return (\_ _ -> id)
+  , nodeFilterBuilder = \_ _ -> return (\_ _ -> id)
   }
