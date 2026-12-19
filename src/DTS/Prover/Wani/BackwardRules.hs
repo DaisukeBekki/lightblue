@@ -1179,8 +1179,12 @@ disjElim goal setting =
           let
             forwardedTree = WB.trees $ F.forwardContext False sig var -- Set enableEq to False to avoid the eqIntro branch for the upper part of the tree.
             usedDisJointLst = WB.usedDisJoint $ WB.sStatus setting
-            disjTermTypePairs = M.catMaybes $ map (\tree -> case A.typefromAJudgment $ A.downSide' tree of A.ArrowDisj a b -> (if (A.ArrowDisj a b) `notElem` usedDisJointLst then M.Just (((A.termfromAJudgment $ A.downSide' tree),A.ArrowDisj a b),tree) else M.Nothing) ; _ -> M.Nothing) forwardedTree
-            disjArrowTermTypePairs = M.catMaybes $ map (\tree -> case A.typefromAJudgment $ A.downSide' tree of A.Arrow d (A.ArrowDisj a b) -> (if (A.Arrow d (A.ArrowDisj a b)) `notElem` usedDisJointLst then M.Just (((A.termfromAJudgment $ A.downSide' tree),A.ArrowDisj a b),tree) else M.Nothing); _ -> M.Nothing) forwardedTree
+            isUsedDisjTerm t = any (A.sameTerm ((sig,var),t)) usedDisJointLst
+            isUsedDisjType ty = any (\(c,t) -> maybe False (\usedTy -> A.sameTerm (c,usedTy) ((sig,var),ty)) (A.searchType c t)) usedDisJointLst
+            isDependentDisj t = t `elem` map fst subDisjTerms || not (null (hypJudgmentsFor t))
+            isSkippedDisj t ty = isUsedDisjTerm t || (isUsedDisjType ty && not (isDependentDisj t))
+            disjTermTypePairs = M.catMaybes $ map (\tree -> case A.typefromAJudgment $ A.downSide' tree of A.ArrowDisj a b -> (if not (isSkippedDisj (A.termfromAJudgment $ A.downSide' tree) (A.ArrowDisj a b)) then M.Just (((A.termfromAJudgment $ A.downSide' tree),A.ArrowDisj a b),tree) else M.Nothing) ; _ -> M.Nothing) forwardedTree
+            disjArrowTermTypePairs = M.catMaybes $ map (\tree -> case A.typefromAJudgment $ A.downSide' tree of A.Arrow d (A.ArrowDisj a b) -> (if not (isUsedDisjTerm (A.termfromAJudgment $ A.downSide' tree)) then M.Just (((A.termfromAJudgment $ A.downSide' tree),A.ArrowDisj a b),tree) else M.Nothing); _ -> M.Nothing) forwardedTree
             possibleDisj = L.nub $ snd $ unzip $  fst $ unzip $ (disjTermTypePairs ++ disjArrowTermTypePairs)
             subDisjTerms = M.catMaybes $ map (\(subDisjType,(ex,aTerm)) -> case subDisjType of (M.Just (A.ArrowDisj a b)) -> M.Just (aTerm,((A.ArrowDisj a b),ex)); _ -> M.Nothing) (A.subTermTypes ((sig,var),[]) arrowType)
             lCandidates = 
@@ -1200,14 +1204,23 @@ disjElim goal setting =
                   subDisjTerms)
             dSideSubstLst = map (\num -> WB.SubstSet [] (WB.generatedTempTerm (sig,arrowType) (T.pack $ show num)) num) [0..3]
             dSideSubstLstTerms = map (\(WB.SubstSet _ term _) -> term) dSideSubstLst
-            dSide = A.AJudgment sig var (A.ArrowUnpack (dSideSubstLstTerms !! 3) (dSideSubstLstTerms !! 2) (dSideSubstLstTerms !! 1) (dSideSubstLstTerms !! 0)) arrowType
+            unpackTerm = A.ArrowUnpack (dSideSubstLstTerms !! 3) (dSideSubstLstTerms !! 2) (dSideSubstLstTerms !! 1) (dSideSubstLstTerms !! 0)
+            hypJudgmentsFor t = filter (\j -> length (A.partialSubstSetaTerm (A.typefromAJudgment j) (A.aVar 0) t) > 1) (map A.downSide' forwardedTree)
+            candidates =
+              map (\c -> (c, True)) lCandidates
+              ++ (if not isDeduce then [] else
+                    concatMap
+                      (\((term,disj),tree) ->
+                        if term `notElem` (map fst subDisjTerms) && not (null (hypJudgmentsFor term))
+                          then [(((M.Just term,disj),M.Just tree),False)]
+                          else [])
+                      disjTermTypePairs)
             subgoalsets =
               concatMap
-                (\((maybeLTerm,lType),maybeTree) ->
+                (\(((maybeLTerm,lType),maybeTree),fromLCandidates) ->
                   let A.ArrowDisj disjFst disjSnd = lType
                       lSubGoal = WB.SubGoal (WB.Goal sig var maybeLTerm [lType]) [] (M.Nothing,M.Nothing) (WB.oneProofIfTerm maybeLTerm WB.AllProof)
                       tempTerm = WB.generatedTempTerm (sig,A.aCon "dummyInDisjE") "1"
-                      pTerms = map (\t -> A.ArrowLam (A.arrowSubst (A.shiftIndices t 1 0) (A.aVar 0) tempTerm)) (maybe [arrowType] (\lTerm -> A.partialSubstSetaTerm arrowType tempTerm lTerm) maybeLTerm)
                       pType = A.Arrow [lType] A.aType
                       plmnGoalWithPterm pTerm =
                         let mType = A.Arrow [disjFst] (A.arrowSubst (A.shiftIndices (A.betaReduce (A.ArrowApp pTerm (A.ArrowIota A.ArrowFst tempTerm))) 1 0) (A.aVar 0) tempTerm)
@@ -1215,7 +1228,23 @@ disjElim goal setting =
                             mSubGoal = WB.SubGoal (WB.Goal sig var (if isDeduce then M.Nothing else M.Just (termsInProofTerm !! 2)) [mType]) [] (M.Nothing,M.Nothing) (if isDeduce then WB.AllProof else WB.OneProof)
                             nSubGoal = WB.SubGoal (WB.Goal sig var (if isDeduce then M.Nothing else M.Just (termsInProofTerm !! 3)) [nType]) [] (M.Nothing,M.Nothing) (if isDeduce then WB.AllProof else WB.OneProof)
                         in [WB.SubGoal (WB.Goal sig var (M.Just pTerm) [pType]) [] (M.Nothing,M.Nothing) WB.OneProof,lSubGoal,mSubGoal,nSubGoal]
-                  in map (\pTerm -> WB.SubGoalSet QT.DisjE (maybeTree) (plmnGoalWithPterm pTerm) (dSide,dSideSubstLst)) pTerms
+                      hypChoices =
+                        (if fromLCandidates then [M.Nothing] else [])
+                        ++ (if isDeduce then maybe [] (\t -> map M.Just (hypJudgmentsFor t)) maybeLTerm else [])
+                  in concatMap
+                       (\maybeHyp ->
+                         let pTerms =
+                               case (maybeLTerm, maybeHyp) of
+                                 (M.Nothing, M.Nothing) -> [A.ArrowLam (A.arrowSubst (A.shiftIndices arrowType 1 0) (A.aVar 0) tempTerm)]
+                                 (M.Just lTerm, M.Nothing) -> map (\t -> A.ArrowLam (A.arrowSubst (A.shiftIndices t 1 0) (A.aVar 0) tempTerm)) (A.partialSubstSetaTerm arrowType tempTerm lTerm)
+                                 (M.Just lTerm, M.Just hJ) ->
+                                   let hypParts = filter (\hp -> length (A.partialSubstSetaTerm hp (A.aVar 0) tempTerm) > 1) (A.partialSubstSetaTerm (A.typefromAJudgment hJ) tempTerm lTerm)
+                                       goalParts = A.partialSubstSetaTerm (A.shiftIndices arrowType 1 0) tempTerm (A.shiftIndices lTerm 1 0)
+                                   in concatMap (\hp -> map (\gp -> A.ArrowLam (A.arrowSubst (A.shiftIndices (A.Arrow [hp] gp) 1 0) (A.aVar 0) tempTerm)) goalParts) hypParts
+                                 _ -> []
+                             dSide = A.AJudgment sig var (maybe unpackTerm (\hJ -> A.ArrowApp unpackTerm (A.termfromAJudgment hJ)) maybeHyp) arrowType
+                         in map (\pTerm -> WB.SubGoalSet QT.DisjE (maybeTree) (plmnGoalWithPterm pTerm) (dSide,dSideSubstLst)) pTerms)
+                       hypChoices
                 )
-                lCandidates
+                candidates
           in return (subgoalsets,"")
