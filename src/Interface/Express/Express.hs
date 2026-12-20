@@ -35,7 +35,7 @@ import Control.Exception (catch, IOException, try, SomeException, throwTo)
 import System.Info (os)
 import Data.IORef(IORef, readIORef, atomicWriteIORef, newIORef, atomicModifyIORef')
 import System.IO.Unsafe (unsafePerformIO)
-import qualified Parser.CCG as CCG (Node, showScore, getLeafNodesFromNode, pf, cat, sem, sig, score)
+import qualified Parser.CCG as CCG (Node, showScore, getLeafNodesFromNode, pf, cat, sem, score)
 import qualified Parser.ChartParser as CP
 import qualified Parser.LangOptions as PL (defaultJpOptions)
 import qualified Parser.Language.Japanese.Lexicon as JP (purifyText)
@@ -49,11 +49,10 @@ import qualified DTS.QueryTypes as QT
 import qualified DTS.DTTdeBruijn as DTT
 import qualified DTS.DTTwithName as DWN
 import qualified DTS.UDTTdeBruijn as UDTT
-import qualified DTS.TypeChecker as TY
 import qualified Interface.Tree as Tree
 import Interface.Text (SimpleText(..))
-import qualified ListT as LT (ListT, uncons, toList, take)
-import Control.Monad (guard, when, forM)
+import qualified ListT as LT (ListT, uncons, toList)
+import Control.Monad (when, forM)
 
 -- JSeM 用: 各文の N-best ノードを保持する IORef
 -- [(入力文, その文に対する [CCG.Node])] を格納
@@ -117,13 +116,12 @@ computeParsedTrees (NLI.SentenceAndParseTrees _ parseTrees) = do
   hPutStrLn stderr $ "[Express] " ++ show total ++ " parse trees found; type checking"
   -- With a prover registered by setTypeCheckProver, type check here and record the proof search queries
   mProver <- readIORef currentProverRef
-  nmax <- readIORef currentNTypeCheckRef
-  verbose <- readIORef currentVerboseRef
-  parsed <- forM (zip [0..] trees) $ \(i, NLI.ParseTreeAndFelicityChecks node _ tcq tcResults) -> do
+  mps <- readIORef currentParseSettingRef
+  parsed <- forM (zip [0..] trees) $ \(i, NLI.ParseTreeAndFelicityChecks node signtr tcq tcResults) -> do
     setProgress (ParseProgress StageTypeChecking i total)
-    (diagrams, queries) <- case mProver of
-      Just prover -> typeCheckRecordingQueries prover verbose nmax tcq
-      Nothing -> (\ds -> (map fst ds, [])) <$> LT.toList tcResults
+    (diagrams, queries) <- case (mProver, mps) of
+      (Just prover, Just ps) -> typeCheckRecordingQueries ps prover signtr tcq node
+      _ -> (\ds -> (map fst ds, [])) <$> LT.toList tcResults
     hPutStrLn stderr $ "[Express] type checked " ++ show (i+1) ++ "/" ++ show total
     return (ParsedTree node tcq diagrams queries)
   setProgress (ParseProgress StageDone total total)
@@ -154,16 +152,13 @@ currentBaseSignatureRef = unsafePerformIO $ newIORef []
 currentBaseContextRef :: IORef DTT.Context
 currentBaseContextRef = unsafePerformIO $ newIORef []
 
-{-# NOINLINE currentNTypeCheckRef #-}
-currentNTypeCheckRef :: IORef Int
-currentNTypeCheckRef = unsafePerformIO $ newIORef 1
-
 {-# NOINLINE currentNProofRef #-}
 currentNProofRef :: IORef Int
 currentNProofRef = unsafePerformIO $ newIORef 1
 
 -- | The ParseSetting given on the command line (language options, morphological analyzer,
--- node filter, beam width). The handlers that parse a part of the sentence again use it.
+-- node filter, beam width). The handlers that parse a part of the sentence again use it,
+-- and so do the type checks (through NLI.typeCheckOneSentence: nTypeCheck, verbose).
 {-# NOINLINE currentParseSettingRef #-}
 currentParseSettingRef :: IORef (Maybe CP.ParseSetting)
 currentParseSettingRef = unsafePerformIO $ newIORef Nothing
@@ -171,10 +166,6 @@ currentParseSettingRef = unsafePerformIO $ newIORef Nothing
 -- | Set the ParseSetting used when a part of the sentence is parsed again.
 setParseSetting :: CP.ParseSetting -> IO ()
 setParseSetting ps = atomicWriteIORef currentParseSettingRef (Just ps)
-
-{-# NOINLINE currentVerboseRef #-}
-currentVerboseRef :: IORef Bool
-currentVerboseRef = unsafePerformIO $ newIORef False
 
 {-# NOINLINE currentTCStateRef #-}
 currentTCStateRef :: IORef (M.Map (Int,Int) TCStatus)
@@ -257,6 +248,14 @@ scheduleLimited action = do
     return ()
   return ()
 
+-- Insert a cache entry for the key unless there is one already, in one step.
+-- True if this call inserted it (and so should run the proof search for it).
+-- The prewarm and the multi-path prewarm build the same keys, so checking and inserting
+-- separately let both run the same search and append the same proofs twice.
+claimCacheKey :: BS.ByteString -> PSCacheEntry -> IO Bool
+claimCacheKey key entry = atomicModifyIORef' proofCacheRef $ \m ->
+  if M.member key m then (m, False) else (M.insert key entry m, True)
+
 -- Ensure a PSQ is being cached; if absent, start streaming results into cache
 ensureCachedWithTerms :: DTT.ProofSearchQuery -> [DTT.Preterm] -> Int -> QT.Prover -> IO ()
 ensureCachedWithTerms psq extraTerms nProof prover = do
@@ -265,16 +264,13 @@ ensureCachedWithTerms psq extraTerms nProof prover = do
                  DTT.ProofSearchQuery _ _ t -> case t of
                    DTT.Pi _ DTT.Bot -> True
                    _                -> False
-  mp <- readIORef proofCacheRef
   halted <- readIORef prewarmHaltRef
   when halted (return ())
-  when (M.notMember key mp) $ do
-    let ctxHashes = case psq of
-                      DTT.ProofSearchQuery _ ctx _ -> map Store.encode ctx
-        extraHashes = map Store.encode extraTerms
-    atomicModifyIORef' proofCacheRef (\m0 ->
-      let base = emptyCacheEntry { cacheCtxHashes = ctxHashes, cacheExtraHashes = extraHashes }
-      in (M.insertWith (\_ old -> old) key base m0, ()))
+  let ctxHashes = case psq of
+                    DTT.ProofSearchQuery _ ctx _ -> map Store.encode ctx
+      extraHashes = map Store.encode extraTerms
+  claimed <- claimCacheKey key emptyCacheEntry { cacheCtxHashes = ctxHashes, cacheExtraHashes = extraHashes }
+  when claimed $ do
     -- run POS/NEG depending on query's goal (we don't know here; run once)
     _ <- scheduleLimited $ do
       let loop l updDone updList = do
@@ -297,10 +293,10 @@ ensureCachedWithTerms psq extraTerms nProof prover = do
               in (M.insert key ce' m0, ()))
             return ()
       if isNegQ
-        then loop (LT.take nProof (prover psq))
+        then loop (NLI.takeNbest nProof (prover psq))
                   (\e -> e { cacheNegDone = True })
                   (\e d -> e { cacheNeg = cacheNeg e ++ [d] })
-        else loop (LT.take nProof (prover psq))
+        else loop (NLI.takeNbest nProof (prover psq))
                   (\e -> e { cachePosDone = True })
                   (\e d -> e { cachePos = cachePos e ++ [d] })
     return ()
@@ -358,8 +354,7 @@ data App = App
 setTypeCheckProver :: CP.ParseSetting -> QT.Prover -> IO ()
 setTypeCheckProver ps prover = do
   atomicWriteIORef currentProverRef (Just prover)
-  atomicWriteIORef currentNTypeCheckRef (CP.nTypeCheck ps)
-  atomicWriteIORef currentVerboseRef (CP.verbose ps)
+  setParseSetting ps
 
 -- prover に渡された ProofSearchQuery を IORef に記録してから、 prover に渡す
 recordingProver :: IORef [DTT.ProofSearchQuery] -> QT.Prover -> QT.Prover
@@ -367,22 +362,23 @@ recordingProver ref prover psq = do
   lift $ atomicModifyIORef' ref (\qs -> (qs ++ [psq], ()))
   prover psq
 
--- TypeCheckQuery を型検査し、証明図と ProofSearchQuery を返す。
--- 手順は NLI.parseWithTypeCheck と同じ（型を 1 回推論し、得られた型が type か kind であることを確かめる）。
-typeCheckRecordingQueries :: QT.Prover -> Bool -> Int -> UDTT.TypeCheckQuery -> IO ([QT.DTTProofDiagram], [DTT.ProofSearchQuery])
-typeCheckRecordingQueries prover verbose nmax tcq = do
+-- 構文木を型検査し、証明図と ProofSearchQuery を返す。
+-- 型検査は NLI.typeCheckOneSentence（NLI.parseWithTypeCheck と同じ手順）に、記録用の prover を渡して行う。
+-- signtr は NLI.ParseTreeAndFelicityChecks が持つ（構文木の分を足した後の）signature、文脈は tcq のもの。
+typeCheckRecordingQueries :: CP.ParseSetting -> QT.Prover -> DTT.Signature -> UDTT.TypeCheckQuery -> CCG.Node -> IO ([QT.DTTProofDiagram], [DTT.ProofSearchQuery])
+typeCheckRecordingQueries ps prover signtr tcq node = do
   ref <- newIORef []
-  let UDTT.Judgment sig ctx trm _ = tcq
-      prover' = recordingProver ref prover
-  diags <- LT.toList $ NLI.takeNbest nmax $ do
-    diag <- TY.typeInfer prover' verbose $ UDTT.TypeInferQuery sig ctx trm
-    guard $ case DTT.typ (Tree.node diag) of
-              DTT.Type -> True
-              DTT.Kind -> True
-              _ -> False
-    return diag
+  let UDTT.Judgment _ ctx _ _ = tcq
+      (_, _, tcDiagrams) = NLI.typeCheckOneSentence ps (recordingProver ref prover) signtr ctx node
+  diags <- LT.toList tcDiagrams
   queries <- readIORef ref
   return (diags, nubBy (\a b -> Store.encode a == Store.encode b) queries)
+
+-- 文の signature を足した後の signature。NLI.typeCheckOneSentence と同じ足し方にして、
+-- 事前探索と /proofsearch とで ProofSearchQuery（キャッシュのキー）が一致するようにする。
+extendSignature :: CP.ParseSetting -> QT.Prover -> DTT.Signature -> CCG.Node -> DTT.Signature
+extendSignature ps prover signtr node =
+  let (signtr', _, _) = NLI.typeCheckOneSentence ps prover signtr [] node in signtr'
 
 -- /parsing での表示用に、記録された ProofSearchQuery に保存ボタンや Signature トグルに必要な情報を付ける
 data AnaphoraQueryView = AnaphoraQueryView
@@ -405,11 +401,6 @@ anaphoraQueryViews tabNum psqs =
   | (i, psq) <- zip [1..] psqs
   , let psqWN@(DWN.ProofSearchQuery sigWN _ _) = DWN.fromDeBruijnProofSearchQuery psq
   ]
-
--- normalize signature for stable PSQ keys
-normalizeSignature :: DTT.Signature -> DTT.Signature
-normalizeSignature =
-  nubBy (\(a,_) (b,_) -> a == b) . sortOn fst
 
 
 mkYesod "App" [parseRoutes|
@@ -496,8 +487,6 @@ showExpressInference dsp mBrowser ps _prover _signtr _contxt sentences = do
   setParseSetting ps
   atomicWriteIORef currentBaseSignatureRef _signtr
   atomicWriteIORef currentBaseContextRef _contxt
-  atomicWriteIORef currentNTypeCheckRef (CP.nTypeCheck ps)
-  atomicWriteIORef currentVerboseRef (CP.verbose ps)
   atomicWriteIORef currentNProofRef (CP.nProof ps)
 
   -- 逐次パース
@@ -552,8 +541,6 @@ showExpressInference dsp mBrowser ps _prover _signtr _contxt sentences = do
                       baseSig <- readIORef currentBaseSignatureRef
                       baseCtx <- readIORef currentBaseContextRef
                       nProof  <- readIORef currentNProofRef
-                      nType   <- readIORef currentNTypeCheckRef
-                      verbose <- readIORef currentVerboseRef
                       case mProver of
                         Nothing -> return ()
                         Just prover -> do
@@ -571,9 +558,7 @@ showExpressInference dsp mBrowser ps _prover _signtr _contxt sentences = do
                               let build :: DTT.Signature -> DTT.Context -> [DTT.Preterm] -> [CCG.Node] -> IO (Maybe (DTT.Signature, DTT.Context, [DTT.Preterm]))
                                   build sigAcc ctxAcc used [] = return (Just (sigAcc, ctxAcc, used))
                                   build sigAcc ctxAcc used (n:ns) = do
-                                    let sig' = CCG.sig n ++ sigAcc
-                                        tcQuery = UDTT.Judgment sig' ctxAcc (CCG.sem n) DTT.Type
-                                        lts = TY.typeCheck prover verbose tcQuery
+                                    let (sig', _, lts) = NLI.typeCheckOneSentence ps prover sigAcc ctxAcc n
                                     mu <- LT.uncons lts
                                     case mu of
                                       Nothing -> return Nothing
@@ -587,20 +572,14 @@ showExpressInference dsp mBrowser ps _prover _signtr _contxt sentences = do
                                 Just (sigAccum, ctxAccum, usedTerms) -> do
                                   let typ  = case ctxAccum of { (t:_) -> t; [] -> DTT.Bot }
                                       rest = case ctxAccum of { (_:xs) -> xs; [] -> [] }
-                                      sigNorm = normalizeSignature sigAccum
-                                      psqPos = DTT.ProofSearchQuery sigNorm rest typ
-                                      psqNeg = DTT.ProofSearchQuery sigNorm rest (DTT.Pi typ DTT.Bot)
+                                      (psqPos, psqNeg) = NLI.buildPSQueries sigAccum rest typ
                                       keyPos = Store.encode psqPos
                                       keyNeg = Store.encode psqNeg
                                   -- 既存キャッシュがなければ流し込む
-                                  mp <- readIORef proofCacheRef
-                                  when (M.notMember keyPos mp) $ do
+                                  -- extra に使用済み図の項を渡す（照合用）
+                                  claimedPos <- claimCacheKey keyPos emptyCacheEntry { cacheExtraHashes = map Store.encode usedTerms }
+                                  when claimedPos $ do
                                     _ <- scheduleLimited $ do
-                                      -- extra に使用済み図の項を渡す（照合用）
-                                      atomicModifyIORef' proofCacheRef (\m0 ->
-                                        let ce0 = M.findWithDefault emptyCacheEntry keyPos m0
-                                            ce1 = ce0 { cacheExtraHashes = cacheExtraHashes ce0 ++ map Store.encode usedTerms }
-                                        in (M.insert keyPos ce1 m0, ()))
                                       let loop l = do
                                             m <- LT.uncons l
                                             case m of
@@ -614,15 +593,11 @@ showExpressInference dsp mBrowser ps _prover _signtr _contxt sentences = do
                                                       ce' = ce { cachePos = cachePos ce ++ [d] }
                                                   in (M.insert keyPos ce' m0, ()))
                                                 loop restL
-                                      loop (LT.take nProof (prover psqPos))
+                                      loop (NLI.takeNbest nProof (prover psqPos))
                                     return ()
-                                  mn <- readIORef proofCacheRef
-                                  when (M.notMember keyNeg mn) $ do
+                                  claimedNeg <- claimCacheKey keyNeg emptyCacheEntry { cacheExtraHashes = map Store.encode usedTerms }
+                                  when claimedNeg $ do
                                     _ <- scheduleLimited $ do
-                                      atomicModifyIORef' proofCacheRef (\m0 ->
-                                        let ce0 = M.findWithDefault emptyCacheEntry keyNeg m0
-                                            ce1 = ce0 { cacheExtraHashes = cacheExtraHashes ce0 ++ map Store.encode usedTerms }
-                                        in (M.insert keyNeg ce1 m0, ()))
                                       let loop l = do
                                             m <- LT.uncons l
                                             case m of
@@ -636,7 +611,7 @@ showExpressInference dsp mBrowser ps _prover _signtr _contxt sentences = do
                                                       ce' = ce { cacheNeg = cacheNeg ce ++ [d] }
                                                   in (M.insert keyNeg ce' m0, ()))
                                                 loop restL
-                                      loop (LT.take nProof (prover psqNeg))
+                                      loop (NLI.takeNbest nProof (prover psqNeg))
                                     return ()
                     else threadDelay 300000 >> waitLoop
         waitLoop
@@ -655,8 +630,6 @@ showExpressInference dsp mBrowser ps _prover _signtr _contxt sentences = do
     baseSig <- readIORef currentBaseSignatureRef
     baseCtx <- readIORef currentBaseContextRef
     nProof  <- readIORef currentNProofRef
-    nType   <- readIORef currentNTypeCheckRef
-    verbose <- readIORef currentVerboseRef
     kTop <- readIORef currentPrewarmTopKRef
     case mProver of
       Nothing -> return ()
@@ -671,17 +644,14 @@ showExpressInference dsp mBrowser ps _prover _signtr _contxt sentences = do
                 then do
                   let typ  = case ctxAcc of { (t:_) -> t; [] -> DTT.Bot }
                       rest = case ctxAcc of { (_:xs) -> xs; [] -> [] }
-                      psqPos = DTT.ProofSearchQuery sigAcc rest typ
-                      psqNeg = DTT.ProofSearchQuery sigAcc rest (DTT.Pi typ DTT.Bot)
+                      (psqPos, psqNeg) = NLI.buildPSQueries sigAcc rest typ
                   ensureCached psqPos nProof prover
                   ensureCached psqNeg nProof prover
                 else do
                   let nodesHere = topNodesPerSentence !! idx
                   mapM_ (\n -> do
-                           let sig' = CCG.sig n ++ sigAcc
-                               tcQuery = UDTT.Judgment sig' ctxAcc (CCG.sem n) DTT.Type
-                               lts = TY.typeCheck prover verbose tcQuery
-                           diags <- LT.toList (LT.take nType lts)
+                           let (sig', _, lts) = NLI.typeCheckOneSentence ps prover sigAcc ctxAcc n
+                           diags <- LT.toList lts
                            mapM_ (\d -> do
                                    let ctx' = (DTT.trm (Tree.node d)) : ctxAcc
                                    build sig' ctx' (idx+1)
@@ -1158,6 +1128,7 @@ getProofSearchR = do
   baseCtx <- liftIO $ readIORef currentBaseContextRef
   mProver <- liftIO $ readIORef currentProverRef
   nProof <- liftIO $ readIORef currentNProofRef
+  mps <- liftIO $ readIORef currentParseSettingRef
   -- reset state
   liftIO $ atomicWriteIORef currentPSQPosRef Nothing
   liftIO $ atomicWriteIORef currentPSQNegRef Nothing
@@ -1165,8 +1136,8 @@ getProofSearchR = do
   liftIO $ atomicWriteIORef currentPSNegRef []
   liftIO $ atomicWriteIORef currentPSDonePosRef False
   liftIO $ atomicWriteIORef currentPSDoneNegRef False
-  case (mDisc, mProver) of
-    (Just discourse, Just prover) -> do
+  case (mDisc, mProver, mps) of
+    (Just discourse, Just prover, Just ps) -> do
       -- Build signature and context from selections
       let total = length discourse
           -- aggregate selected nodes for signature
@@ -1180,7 +1151,8 @@ getProofSearchR = do
                   Just sel ->
                     let n0 = selNodeIdx sel - 1
                     in (snNodes sp) !!? n0
-          sigAccum = baseSig ++ concat [ maybe [] CCG.sig (getNodeAt i) | i <- [1..total] ]
+          -- (the same signature as the one the prewarm builds through NLI.typeCheckOneSentence)
+          sigAccum = foldl (extendSignature ps prover) baseSig [ n | i <- [1..total], Just n <- [getNodeAt i] ]
           -- build context with last chosen term at head
           ctxAccum = foldl (\acc i ->
                                case M.lookup i selMap of
@@ -1195,9 +1167,7 @@ getProofSearchR = do
               rest = case ctxAccum of
                        (_:xs) -> xs
                        []     -> []
-              sigNorm = normalizeSignature sigAccum
-              psqPos = DTT.ProofSearchQuery sigNorm rest typ
-              psqNeg = DTT.ProofSearchQuery sigNorm rest (DTT.Pi typ DTT.Bot)
+              (psqPos, psqNeg) = NLI.buildPSQueries sigAccum rest typ
               enumerated :: [(Int, SentenceProgress)]
               enumerated = zip ([1..] :: [Int]) discourse
           liftIO $ atomicWriteIORef currentPSQPosRef (Just psqPos)
@@ -1438,7 +1408,7 @@ getProofStartR = do
             then return $ object ["status" .= ("cached" :: TS.Text)]
             else do
               _ <- liftIO $ scheduleLimited $ do
-                let l = LT.take nProof (prover psq)
+                let l = NLI.takeNbest nProof (prover psq)
                 m <- LT.uncons l
                 case m of
                   Nothing -> atomicModifyIORef' proofCacheRef (\m0 ->
@@ -1465,7 +1435,7 @@ getProofStartR = do
             then return $ object ["status" .= ("cached" :: TS.Text)]
             else do
               _ <- liftIO $ scheduleLimited $ do
-                let l = LT.take nProof (prover psq)
+                let l = NLI.takeNbest nProof (prover psq)
                 m <- LT.uncons l
                 case m of
                   Nothing -> atomicModifyIORef' proofCacheRef (\m0 ->
@@ -1532,13 +1502,12 @@ getInfTypecheckStartR = do
         mProver <- readIORef currentProverRef
         baseSig <- readIORef currentBaseSignatureRef
         baseCtx <- readIORef currentBaseContextRef
-        nmax <- readIORef currentNTypeCheckRef
-        verbose <- readIORef currentVerboseRef
+        mps <- readIORef currentParseSettingRef
         selMap <- readIORef currentTCSelectionRef
         let (!!?) :: [a] -> Int -> Maybe a
             (!!?) xs n = if n < 0 || n >= length xs then Nothing else Just (xs !! n)
-        case (mDisc, mProver) of
-          (Just disc, Just prover) -> do
+        case (mDisc, mProver, mps) of
+          (Just disc, Just prover, Just ps) -> do
             let s0 = sIdx - 1
                 n0 = nIdx - 1
             case disc !!? s0 of
@@ -1546,12 +1515,14 @@ getInfTypecheckStartR = do
               Just sp -> case snNodes sp !!? n0 of
                 Nothing   -> atomicModifyIORef' currentTCStateRef (\m -> (M.insert key (TCFailed "bad node") m, ()))
                 Just node -> do
-                  let signtr' = CCG.sig node ++ baseSig
-                      -- 直前までの選択からコンテキストを構築（選択図の項を連結）
-                      ctxPrev = baseCtx ++ [ DTT.trm (Tree.node (selDiagram sel)) | i <- [1..(sIdx-1)], Just sel <- [M.lookup i selMap] ]
-                      tcQueryType = UDTT.Judgment signtr' ctxPrev (CCG.sem node) DTT.Type
-                      lts = TY.typeCheck prover verbose tcQueryType
-                  diags <- LT.toList (LT.take nmax lts)
+                  let prevSels = [ (i, s) | i <- [1..(sIdx-1)], Just s <- [M.lookup i selMap] ]
+                      -- 直前までに選択された構文木の signature を、NLI.typeCheckOneSentence と同じ順に足す
+                      sigPrev = foldl (extendSignature ps prover) baseSig
+                                  [ n | (i, s) <- prevSels, Just sp' <- [disc !!? (i-1)], Just n <- [snNodes sp' !!? (selNodeIdx s - 1)] ]
+                      -- 直前までの選択からコンテキストを構築（NLI.sequentialTypeCheck と同じく、新しい文の項を先頭に置く）
+                      ctxPrev = foldl (\acc (_, s) -> DTT.trm (Tree.node (selDiagram s)) : acc) baseCtx prevSels
+                      (_, _, lts) = NLI.typeCheckOneSentence ps prover sigPrev ctxPrev node
+                  diags <- LT.toList lts
                   atomicModifyIORef' currentTCStateRef (\m -> (M.insert key (TCDone diags) m, ()))
           _ -> atomicModifyIORef' currentTCStateRef (\m -> (M.insert key (TCFailed "no prover") m, ()))
       return $ object ["status" .= ("started" :: TS.Text)]
