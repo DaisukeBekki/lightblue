@@ -1,0 +1,39 @@
+/* Parsing progress page (shown while the parse trees are being computed) */
+.parsing-progress {
+  max-width: 640px;
+  margin: 80px auto;
+  text-align: center;
+}
+.parsing-progress-sentence {
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+.progress-track {
+  position: relative;
+  height: 14px;
+  background: #e3ebf6;
+  border-radius: 7px;
+  overflow: hidden;
+  margin: 24px 0 12px;
+}
+.progress-bar {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 100%;
+  width: 0;
+  background: #00509e;
+  border-radius: 7px;
+  transition: width .3s ease;
+}
+.progress-bar.indeterminate {
+  width: 30%;
+  animation: progress-slide 1.2s ease-in-out infinite;
+}
+@keyframes progress-slide {
+  0% { left: -30%; }
+  100% { left: 100%; }
+}
+.parsing-progress-status {
+  color: #444;
+}

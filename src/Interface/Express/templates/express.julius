@@ -1034,3 +1034,31 @@ function sanitizeInferenceIds(container, sidx, idx) {
     };
   });
 }
+
+// ===== Parsing progress: poll /parsing/progress until the parse trees are ready =====
+(function initParsingProgress() {
+  const box = document.getElementById('parsing-progress');
+  if (!box) return;
+  const bar = document.getElementById('progress-bar');
+  const status = document.getElementById('progress-status');
+  async function tick() {
+    try {
+      const res = await fetch('/parsing/progress', { headers: { 'Accept': 'application/json' } });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const p = await res.json();
+      if (p.finished) { location.reload(); return; }
+      const sec = Math.floor(p.elapsed || 0);
+      if (p.stage === 'typecheck' && p.total > 0) {
+        bar.classList.remove('indeterminate');
+        bar.style.width = (100 * p.done / p.total) + '%';
+        status.textContent = `Type checking: ${p.done} / ${p.total} parse trees (${sec} s)`;
+      } else {
+        status.textContent = `Parsing (${sec} s)`;
+      }
+    } catch (e) {
+      status.textContent = 'Waiting for the server...';
+    }
+    setTimeout(tick, 500);
+  }
+  tick();
+})();
