@@ -18,6 +18,7 @@ module Parser.Language.English.Lexicon (
 import Prelude hiding (id)
 import qualified GHC.Generics as G       --base
 import qualified System.Environment as E --base
+import qualified System.IO as IO         --base
 import Data.String (fromString) --base
 import qualified Data.Text as StrictT    --text
 import qualified Data.Text.Lazy as T     --text
@@ -39,27 +40,37 @@ type LexicalItems = [Node]
 type Token = T.Text
 type Filter = Int -> Int -> [Node] -> [Node]
 
+-- | @AI-generated
+--
+-- Tags a sentence with NLTK and returns its tokens and their lexical items.
+-- The tagger is run in the directory $LIGHTBLUE, so that a local Python
+-- environment there (e.g. by pyenv's .python-version) is used, and the sentence
+-- is passed through the standard input.
 setupLexicon :: T.Text -> IO ([Token], LexicalItems)
 setupLexicon sentence = do
   lightbluepath <- E.getEnv "LIGHTBLUE"
   let nltkScript = lightbluepath ++ "src/Parser/Language/English/nltk_pos_tagger.py"
-      command = T.concat ["echo \"", sentence, "\" | python ", T.pack nltkScript]
-  output <- S.shelly $ S.silently $ S.escaping False $ S.cmd $ S.fromText $ T.toStrict command 
+  output <- S.shelly $ S.silently $ do
+    S.cd $ S.fromText $ StrictT.pack lightbluepath
+    S.setStdin $ T.toStrict sentence
+    S.run "python" [StrictT.pack nltkScript]
   let nltkWords = (A.decode $ fromString $ StrictT.unpack output) :: Maybe [NLTKword]
   case nltkWords of
     Just nltkWords' -> do
-      putStrLn $ show nltkWords'
       let tokens = map word nltkWords'
           lexicon = concat $ map fromNLTKtoCCG nltkWords'
-      -- putStrLn $ "Lexicon: " ++ (show lexicon)
       return (tokens, lexicon)
     Nothing -> do
-      T.putStrLn $ T.concat ["Error in NLTK pos tagging: ", sentence]
+      T.hPutStrLn IO.stderr $ T.concat ["Error in NLTK pos tagging: ", sentence]
       return ([], [])
 
+-- | @AI-generated
+--
+-- A word tagged by NLTK. The lemma is absent when the tagger gives none.
 data NLTKword = NLTKword {
   word :: T.Text
   , pos :: T.Text
+  , lemma :: Maybe T.Text
   } deriving (Eq, Show, G.Generic)
 
 instance A.FromJSON NLTKword
@@ -74,30 +85,143 @@ terminator :: UDTT.Preterm
 terminator = UDTT.Ann (UDTT.Lam UDTT.Top) (DTT.Pi DTT.Entity DTT.Type)
 
 -- | @AI-generated
--- | Lexical items for an NLTK (Penn Treebank) word and part-of-speech tag.
+--
+-- Lexical items for an NLTK (Penn Treebank) word, part-of-speech tag and lemma.
+-- Categories carry no syntactic features (stage 1 of the English grammar).
+-- Noun phrases are type-raised, @T/(T\\NP)@ for subjects and @T\\(T/NP)@ for objects,
+-- and predicate names are lemmas.
 fromNLTKtoCCG :: NLTKword -> [Node]
-fromNLTKtoCCG (NLTKword word pos) = case (word,pos) of
-  (w,"NNP") -> mylex [w] "NNP" (NP []) (properNameSR w)
-  ("she","PRP") -> mylex ["she"] "PRP" (NP []) ((Proj Fst (Asp (Sigma Entity (Sigma Entity (App (App (Con "woman") (Var 1)) (Var 0)))))), [("woman", DTT.Pi DTT.Entity DTT.Type)])
-  --NP [] -- john
-  ("A","DT") -> mylex ["a"] "DT" ((S [] `SL` (S [] `BS` NP [])) `SL` N) ((Lam (Lam (Lamvec (Sigma (Sigma Entity (App (App (Var 3) (Var 0)) terminator)) (Appvec 1 (App (Var 2) (Proj Fst (Var 0)))))))),[])
-  ("a","DT") -> mylex ["a"] "DT" ((S [] `SL` (S [] `BS` NP [])) `SL` N) ((Lam (Lam (Lamvec (Sigma (Sigma Entity (App (App (Var 3) (Var 0)) terminator)) (Appvec 1 (App (Var 2) (Proj Fst (Var 0)))))))),[])
-  (w,"DT") -> mylex [w] "DT" (NP [] `SL` N) (nominalModifier w)
-  -- ((T True 1 modifiableS `SL` (T True 1 modifiableS `BS` NP [F[Nc]])) `SL` N)   -- every, a
-  (w,"NN") -> mylex [w] "NN" (N) (commonNounSR w)             -- Common noun? Prenominal adjective??
-  (w,"WP") -> mylex [w] "WP" (N `SL` N) (nominalModifier w)
-  -- (N `BS` N) `SL` (S [] `BS` NP [] ) -- who
-  (w,"NNS") -> mylex [w] "NNS" (S [] `BS` NP []) (predSR 1 w)
-  (w,"VBN") -> mylex [w] "VBN" (S [] `BS` NP []) (predSR 1 w) -- ex. walked
-  (w,"VBD") -> mylex [w] "VBD" (S [] `BS` NP []) (predSR 1 w) -- ex. sat
-  (w,"VBZ") -> mylex [w] "VBZ" (S [] `BS` NP [] `SL` NP []) (predSR 2 w)
-  -- (S [] `BS` NP []) `SL` NP []  -- own
-  (w,"IN") -> mylex [w] "IN" ((S [] `BS` NP []) `BS` (S [] `BS` NP [])) (sid,[])
-  (w,"RB") -> mylex [w] "RB" ((S [] `BS` NP []) `BS` (S [] `BS` NP [])) (sid,[])
-  ("and","CC") -> mylex ["and"] "CC" CONJ andSR
-  ("or","CC") -> mylex ["or"] "CC" CONJ orSR
-  ("Either","CC") -> mylex ["Either"] "CC" ((S []) `SL` (S []) `SL` CONJ `SL` (S [])) ((UDTT.Lam (UDTT.Lam (UDTT.Lam (UDTT.Lam (UDTT.App (UDTT.App (Var 2) (UDTT.App (Var 3) (Var 0))) (UDTT.App (Var 1) (Var 0))))))),[])
-  (w,"PRP") -> mylex [w] "PRP" (NP []) (properNameSR w)
-  (w,".") -> mylex [w] "." (PERIOD) (id,[])
-  (w,_) -> mylex [w] "_" (PUNCT) (id,[])
-  -- mylex [w] "Error" N (commonNounSR w) 
+fromNLTKtoCCG (NLTKword w p lm) = case p of
+  _ | lw `elem` ["n't","not"] && p == "RB" -> lx "RB" (vp `SL` vp) negOperator2
+  "NNP"  -> nounPhrase (properNameSR w)
+  "NNPS" -> nounPhrase (properNameSR w)
+  "PRP"  -> pronoun
+  "PRP$" -> lx "PRP$" detSubj (possessiveSR owner) ++ lx "PRP$" detObj (possessiveSR owner)
+  "DT"   -> determiner
+  "PDT"  -> determiner
+  "NN"   -> lx "NN" N (commonNounSR l)
+  "NNS"  -> lx "NNS" N (commonNounSR l)
+  "JJ"   -> adjectiveEntries
+  "JJR"  -> adjectiveEntries
+  "JJS"  -> adjectiveEntries
+  "CD"   -> lx "CD" (N `SL` N) (attributiveSR l)
+  "MD"   -> lx "MD" (vp `SL` vp) (sid,[])
+  "TO"   -> lx "TO" (vp `SL` vp) (sid,[]) ++ preposition
+  "IN"   -> case lw of
+              "if"   -> lx "IN" ((s `SL` s) `SL` s) conditionalSR
+              "that" -> lx "IN" (s `SL` s) (sid,[])
+              _      -> preposition
+  "RB"   -> lx "RB" (vp `BS` vp) (adverbSR l)
+  "WP"   -> relativePronoun
+  "WDT"  -> relativePronoun ++ (if lw == "that" then lx "WDT" (s `SL` s) (sid,[]) else [])
+  "CC"   -> case lw of
+              "and"    -> lx "CC" CONJ andSR
+              "but"    -> lx "CC" CONJ andSR
+              "or"     -> lx "CC" CONJ orSR
+              "either" -> lx "CC" (s `SL` s `SL` CONJ `SL` s) eitherSR
+              _        -> lx "_" PUNCT (sid,[])
+  "."    -> lx "." PERIOD (sid,[])
+  _ | p `elem` ["VB","VBD","VBG","VBN","VBP","VBZ"] -> verbEntries
+    | otherwise -> lx "_" PUNCT (sid,[])
+  where
+    lw = T.toLower w
+    l = case lm of
+          Just x | not (T.null x) -> T.toLower x
+          _ -> lw
+    lx src cat' sr = mylex [w] src cat' sr
+    -- categories
+    s = S []
+    np = NP []
+    vp = s `BS` np
+    tv = T True 1 s
+    subjNP = tv `SL` (tv `BS` np)
+    objNP = tv `BS` (tv `SL` np)
+    detSubj = subjNP `SL` N
+    detObj = objNP `SL` N
+    nounPhrase sr = lx p subjNP sr ++ lx p objNP sr
+    -- pronouns
+    pronoun
+      | lw `elem` ["he","she","i","we","they"] = lx "PRP" subjNP pronSR
+      | lw `elem` ["him","me","us","them","himself","herself","itself","themselves","myself","ourselves","yourself"] = lx "PRP" objNP pronSR
+      | otherwise = lx "PRP" subjNP pronSR ++ lx "PRP" objNP pronSR  -- it, you, her
+    pronSR = (Lam (App (Var 0) (pronTerm lw)), pronSig lw)
+    pronTerm :: T.Text -> UDTT.Preterm
+    pronTerm x
+      | x `elem` ["he","him","himself"] = constrained (App (Con "male") (Var 0))
+      | x `elem` ["she","her","herself"] = constrained (App (Con "female") (Var 0))
+      | x `elem` ["it","itself"] = constrained (Pi (App (Con "human") (Var 0)) Bot)
+      | otherwise = Asp Entity
+    pronSig x
+      | x `elem` ["he","him","himself","his"] = [("male", DTT.Pi DTT.Entity DTT.Type)]
+      | x `elem` ["she","her","herself","hers"] = [("female", DTT.Pi DTT.Entity DTT.Type)]
+      | x `elem` ["it","itself","its"] = [("human", DTT.Pi DTT.Entity DTT.Type)]
+      | otherwise = []
+    constrained c = Proj Fst (Asp (Sigma Entity c))
+    owner = case lw of
+              "his" -> pronTerm "he"
+              "her" -> pronTerm "she"
+              "its" -> pronTerm "it"
+              _     -> Asp Entity
+    -- \n.\p.\v. p(π1 @(x:entity)×(nx⊤ × poss(x,owner))) v
+    possessiveSR o = ((Lam (Lam (Lamvec (Appvec 0 (App (Var 1) (Proj Fst (Asp (Sigma Entity (Sigma (App (App (Var 3) (Var 0)) terminator) (App (App (Con "poss") (Var 1)) o)))))))))),
+                      ("poss", DTT.Pi DTT.Entity (DTT.Pi DTT.Entity DTT.Type)) : pronSig lw)
+    -- determiners
+    determiner
+      | lw `elem` ["a","an","some"] = dets existentialSR
+      | lw `elem` ["every","each","all","any"] = dets universalSR
+      | lw == "no" = dets negativeSR
+      | lw `elem` ["the","this","that","these","those"] = dets definiteSR
+      | lw `elem` ["few","many","most"] = dets (generalizedQuantifierSR l)
+      | otherwise = dets existentialSR
+    dets sr = lx p detSubj sr ++ lx p detObj sr
+    -- \n.\p.\v.(u:(x:entity)×nx⊤)×p(π1u)v
+    existentialSR = ((Lam (Lam (Lamvec (Sigma (Sigma Entity (App (App (Var 3) (Var 0)) terminator)) (Appvec 1 (App (Var 2) (Proj Fst (Var 0)))))))), [])
+    -- \n.\p.\v.(u:(x:entity)×nx⊤)→p(π1u)v
+    universalSR = ((Lam (Lam (Lamvec (Pi (Sigma Entity (App (App (Var 3) (Var 0)) terminator)) (Appvec 1 (App (Var 2) (Proj Fst (Var 0)))))))), [])
+    -- \n.\p.\v.¬((u:(x:entity)×nx⊤)×p(π1u)v)
+    negativeSR = ((Lam (Lam (Lamvec (Pi (Sigma (Sigma Entity (App (App (Var 3) (Var 0)) terminator)) (Appvec 1 (App (Var 2) (Proj Fst (Var 0))))) Bot)))), [])
+    -- \n.\p.\v.p(π1 @(x:entity)×nx⊤)v
+    definiteSR = ((Lam (Lam (Lamvec (Appvec 0 (App (Var 1) (Proj Fst (Asp (Sigma Entity (App (App (Var 3) (Var 0)) terminator))))))))), [])
+    -- adjectives
+    adjectiveEntries
+      | lw `elem` ["few","many","most"] = dets (generalizedQuantifierSR l)
+      | otherwise = lx p vp (predSR 1 l) ++ lx p (N `SL` N) (attributiveSR l)
+    -- \n.\x.\c.(nxc)×((s:entity)×op(x,s))
+    attributiveSR op = ((Lam (Lam (Lam (Sigma (App (App (Var 2) (Var 1)) (Var 0)) (Sigma Entity (App (App (Con op) (Var 3)) (Var 0))))))), [(op, DTT.Pi DTT.Entity (DTT.Pi DTT.Entity DTT.Type))])
+    -- \p.\x.\c.px(\e.op(e)×ce)
+    adverbSR op = ((Lam (Lam (Lam (App (App (Var 2) (Var 1)) (Lam (Sigma (App (Con op) (Var 0)) (App (Var 2) (Var 1)))))))), [(op, DTT.Pi DTT.Entity DTT.Type)])
+    -- prepositions: (S\NP)\(S\NP)/NP and N\N/NP
+    preposition = lx p ((vp `BS` vp) `SL` np) (vpPrepSR l) ++ lx p ((N `BS` N) `SL` np) (nPrepSR l)
+    -- \y.\p.\x.\c.px(\e.op(e,y)×ce)
+    vpPrepSR op = ((Lam (Lam (Lam (Lam (App (App (Var 2) (Var 1)) (Lam (Sigma (App (App (Con op) (Var 0)) (Var 4)) (App (Var 2) (Var 1))))))))), [(op, DTT.Pi DTT.Entity (DTT.Pi DTT.Entity DTT.Type))])
+    -- \y.\n.\x.\c.(nxc)×op(x,y)
+    nPrepSR op = ((Lam (Lam (Lam (Lam (Sigma (App (App (Var 2) (Var 1)) (Var 0)) (App (App (Con op) (Var 2)) (Var 4))))))), [(op, DTT.Pi DTT.Entity (DTT.Pi DTT.Entity DTT.Type))])
+    -- \p.\q.\c.(u:p⊤)→qc
+    conditionalSR = ((Lam (Lam (Lam (Pi (App (Var 2) terminator) (App (Var 2) (Var 1)))))), [])
+    -- relative pronouns: N\N/(S\NP) and N\N/(S/NP); \p.\n.\x.\c.(nxc)×(px⊤)
+    relativePronoun = lx p ((N `BS` N) `SL` vp) relativeSR ++ lx p ((N `BS` N) `SL` (s `SL` np)) relativeSR
+    relativeSR = ((Lam (Lam (Lam (Lam (Sigma (App (App (Var 2) (Var 1)) (Var 0)) (App (App (Var 4) (Var 2)) terminator)))))), [])
+    eitherSR = ((Lam (Lam (Lam (Lam (App (App (Var 2) (App (Var 3) (Var 0))) (App (Var 1) (Var 0))))))), [])
+    -- verbs
+    verbEntries
+      | l == "be" = lx p (vp `SL` np) copulaSR ++ lx p (vp `SL` vp) (sid,[])
+      | l `elem` ["do","have"] = lx p (vp `SL` vp) (sid,[]) ++ basicVerb
+      | l == "wan" || lw == "wanna" = lx p (vp `SL` vp) (subjectControlSR "want")
+      | otherwise = basicVerb
+                    ++ (if l `elem` attitudeVerbs then lx p (vp `SL` s) (clausalSR l) else [])
+                    ++ (if l `elem` subjectControlVerbs then lx p (vp `SL` vp) (subjectControlSR l) else [])
+                    ++ (if l `elem` objectControlVerbs then lx p ((vp `SL` vp) `SL` np) (objectControlSR l) else [])
+    basicVerb = lx p vp (predSR 1 l) ++ lx p (vp `SL` np) (transitiveSR l)
+    attitudeVerbs = ["believe","think","claim","say","know","consider","doubt","expect","hope","tell","suppose"]
+    subjectControlVerbs = ["try","want","hope","decide","promise","expect","refuse","plan","stop","begin","start","like"]
+    objectControlVerbs = ["persuade","want","expect","believe","consider","ask","tell","promise","force","allow"]
+    -- \y.\x.\c.(e:entity)×op(x,y,e)×ce
+    transitiveSR op = ((Lam (Lam (Lam (Sigma Entity (Sigma (App (App (App (Con op) (Var 2)) (Var 3)) (Var 0)) (App (Var 2) (Var 1))))))), [(op, DTT.Pi DTT.Entity (DTT.Pi DTT.Entity (DTT.Pi DTT.Entity DTT.Type)))])
+    -- \p.\x.\c.(e:entity)×op(x,p⊤,e)×ce
+    clausalSR op = ((Lam (Lam (Lam (Sigma Entity (Sigma (App (App (App (Con op) (Var 2)) (App (Var 3) terminator)) (Var 0)) (App (Var 2) (Var 1))))))), [(op, DTT.Pi DTT.Entity (DTT.Pi DTT.Type (DTT.Pi DTT.Entity DTT.Type)))])
+    -- \p.\x.\c.(e:entity)×op(x,px⊤,e)×ce
+    subjectControlSR op = ((Lam (Lam (Lam (Sigma Entity (Sigma (App (App (App (Con op) (Var 2)) (App (App (Var 3) (Var 2)) terminator)) (Var 0)) (App (Var 2) (Var 1))))))), [(op, DTT.Pi DTT.Entity (DTT.Pi DTT.Type (DTT.Pi DTT.Entity DTT.Type)))])
+    -- \y.\p.\x.\c.(e:entity)×op(x,y,p(controller)⊤,e)×ce, where the controller is x for "promise" and y otherwise
+    objectControlSR op = ((Lam (Lam (Lam (Lam (Sigma Entity (Sigma (App (App (App (App (Con op) (Var 2)) (Var 4)) (App (App (Var 3) (Var (if l == "promise" then 2 else 4))) terminator)) (Var 0)) (App (Var 2) (Var 1)))))))), [(op, DTT.Pi DTT.Entity (DTT.Pi DTT.Entity (DTT.Pi DTT.Type (DTT.Pi DTT.Entity DTT.Type))))])
+    -- \y.\x.\c.(u:x=y)×cu
+    copulaSR = ((Lam (Lam (Lam (Sigma (Eq Entity (Var 1) (Var 2)) (App (Var 1) (Var 0)))))), [])
