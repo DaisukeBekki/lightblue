@@ -102,7 +102,7 @@ fromNLTKtoCCG (NLTKword w p lm) = case p of
   "PDT"  -> determiner
   "NN"   -> lx "NN" N (commonNounWithAxioms l)
   "NNS"  -> lx "NNS" N (commonNounWithAxioms l)
-  "RP"   -> lx "RP" (vp `BS` vp) (adverbSR l)
+  "RP"   -> [lexicalitem w "RP" 99 (vp `BS` vp) (adverbSR l)]  -- below the phrasal verbs in complexWords
   "JJ"   -> adjectiveEntries
   "JJR"  -> adjectiveEntries
   "JJS"  -> adjectiveEntries
@@ -113,7 +113,7 @@ fromNLTKtoCCG (NLTKword w p lm) = case p of
               "if"   -> lx "IN" ((s `SL` s) `SL` s) conditionalSR
               "that" -> lx "IN" (s `SL` s) (sid,[])
               _      -> preposition
-  "RB"   -> lx "RB" (vp `BS` vp) (adverbSR l)
+  "RB"   -> [lexicalitem w "RB" 99 (vp `BS` vp) (adverbSR l)]  -- below the phrasal verbs ("sat down" with down/RB)
   "WP"   -> relativePronoun
   "WDT"  -> relativePronoun ++ (if lw == "that" then lx "WDT" (s `SL` s) (sid,[]) else [])
   "CC"   -> case lw of
@@ -144,7 +144,10 @@ fromNLTKtoCCG (NLTKword w p lm) = case p of
     pronoun
       | lw `elem` ["he","she","i","we","they"] = lx "PRP" subjNP pronSR
       | lw `elem` ["him","me","us","them","himself","herself","itself","themselves","myself","ourselves","yourself"] = lx "PRP" objNP pronSR
-      | otherwise = lx "PRP" subjNP pronSR ++ lx "PRP" objNP pronSR  -- it, you, her
+      | lw == "it" = lx "PRP" subjNP pronSR ++ lx "PRP" objNP pronSR
+                     -- expletive "it" (as in "it is a holiday"), below the anaphoric one
+                     ++ [lexicalitem w "PRP" 99 subjNP (properNameSR "it")]
+      | otherwise = lx "PRP" subjNP pronSR ++ lx "PRP" objNP pronSR  -- you, her
     pronSR = (Lam (App (Var 0) (pronTerm lw)), pronSig lw)
     pronTerm :: T.Text -> UDTT.Preterm
     pronTerm x
@@ -216,6 +219,9 @@ fromNLTKtoCCG (NLTKword w p lm) = case p of
                     ++ (if l `elem` subjectControlVerbs then lx p (vp `SL` vp) (subjectControlSR l) else [])
                     ++ (if l `elem` objectControlVerbs then lx p ((vp `SL` vp) `SL` np) (objectControlSR l) else [])
     basicVerb = lx p vp (predSR 1 l) ++ lx p (vp `SL` np) (transitiveSR l)
+                ++ (if p == "VBN" then lx p vp (passiveSR l) else [])
+    -- passive participle: \x.\c.(e:entity)×(y:entity)×op(y,x,e)×ce
+    passiveSR op = ((Lam (Lam (Sigma Entity (Sigma Entity (Sigma (App (App (App (Con op) (Var 0)) (Var 3)) (Var 1)) (App (Var 3) (Var 2))))))), [(op, DTT.Pi DTT.Entity (DTT.Pi DTT.Entity (DTT.Pi DTT.Entity DTT.Type)))])
     attitudeVerbs = ["believe","think","claim","say","know","consider","doubt","expect","hope","tell","suppose"]
     subjectControlVerbs = ["try","want","hope","decide","promise","expect","refuse","plan","stop","begin","start","like"]
     objectControlVerbs = ["persuade","want","expect","believe","consider","ask","tell","promise","force","allow"]
