@@ -35,6 +35,7 @@ defaultJpOptions = do
     , periods = "。．."
     , longestWordLength = 23
     , baseLexicon = JLEX.myLexicon
+    , emptyCategories = JLEX.emptyCategories
     , jumanDic = map (T.split (=='\t')) $ T.lines jumandicData
     , morphaName = RS.JUMANPP
     , morphAnalyzer = \s -> RS.withAnalyzer RS.JUMANPP (\an -> RS.analyze an s) -- starts JUMAN++ for each sentence
@@ -47,6 +48,7 @@ defaultEnOptions = EnOptions {
   existDelimiter = True
   , punctuations = ","
   , periods = "."
+  , emptyCategories = []
   , longestWordLength = 23
   , nodeFilterBuilder = \_ _ -> return (\_ _ -> id)
   }

@@ -30,7 +30,7 @@ import qualified Data.Map as M         --container
 import qualified Parser.CCG as CCG --(Node, unaryRules, binaryRules, trinaryRules, isCONJ, cat, SimpleText)
 --import qualified Parser.PartialParsing as Partial --lightblue
 import Parser.Language (LangOptions(..)) --lightblue
-import qualified Parser.Language.Japanese.Lexicon as JP (LexicalItems, purifyText, setupLexicon, emptyCategories)
+import qualified Parser.Language.Japanese.Lexicon as JP (LexicalItems, purifyText, setupLexicon)
 import qualified Parser.Language.Japanese.Templates as LT
 import qualified Parser.Language.English.Lexicon as EN (setupLexicon)
 import qualified DTS.QueryTypes as QT
@@ -142,7 +142,7 @@ boxAccumulator ParseSetting{..} lexicon nodeFilter (chart,word,i,j) token = unsa
         .-> nodeFilter i j
         .-> checkCoordinationRule i j chart 
         .-> checkParenthesisRule i j chart
-        .-> checkEmptyCategories
+        .-> checkEmptyCategories (emptyCategories langOptions)
         .-> L.sort 
         .-> take beamWidth
   case ifDebug of
@@ -209,9 +209,9 @@ checkParenthesisRule i j chart prevlist
                       (filter (\n -> (CCG.cat n)==CCG.LPAREN) (lookupChart i (i+1) chart))
   | otherwise = prevlist
 
-checkEmptyCategories :: [CCG.Node] -> [CCG.Node]
-checkEmptyCategories prevlist =
-  foldl' (\p ec -> foldl' (\list node -> (CCG.binaryRules node ec) $ (CCG.binaryRules ec node) list) p p) prevlist JP.emptyCategories
+checkEmptyCategories :: [CCG.Node] -> [CCG.Node] -> [CCG.Node]
+checkEmptyCategories ecs prevlist =
+  foldl' (\p ec -> foldl' (\list node -> (CCG.binaryRules node ec) $ (CCG.binaryRules ec node) list) p p) prevlist ecs
 
 --orCONJ :: T.Text -> CCG.Node
 --orCONJ c = LT.lexicalitem c "new" 100 CCG.CONJ LT.orSR

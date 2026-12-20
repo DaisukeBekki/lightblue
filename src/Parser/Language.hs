@@ -35,6 +35,7 @@ data LangOptions = JpOptions {
   , periods :: T.Text
   , longestWordLength :: Int64
   , baseLexicon :: [CCG.Node]
+  , emptyCategories :: [CCG.Node] 
   , jumanDic :: [[T.Text]]
   , morphaName :: RS.MorphAnalyzerName
   , morphAnalyzer :: T.Text -> IO [KW.KWJAData] -- ^ morphological analysis of a sentence
@@ -44,6 +45,7 @@ data LangOptions = JpOptions {
   existDelimiter :: Bool
   , punctuations :: T.Text
   , periods :: T.Text
+  , emptyCategories :: [CCG.Node]
   , longestWordLength :: Int64
   , nodeFilterBuilder :: [KW.KWJAData] -> T.Text -> IO JFilter.Filter -- ^ filter for CCG nodes, given the morphological analysis
   } 
