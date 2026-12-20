@@ -159,16 +159,6 @@ This is an experiment, not a logically reliable disjointness classifier: a low i
 |```--lexicalPos {top\|bottom\|none}```  | ```top``` |Position of Lexical Items section. `top`: at the very top, `bottom`: at the very bottom, `none`: hide.|
 |```--browser {chrome\|firefox\|default}``` | ```default``` |Choose the browser to launch the Express UI. If omitted, the system default browser is used.|
 
-In the parse mode of ```express```, the proof search queries launched for anaphora resolution during type checking can be saved as `.bin` files. Each file contains one `DTS.DTTdeBruijn.ProofSearchQuery` serialized with the `store` package, and can be read back as follows:
-```
-import qualified Data.ByteString as BS
-import qualified Data.Store as Store
-import qualified DTS.DTTdeBruijn as DTT
-
-readQuery :: FilePath -> IO (Either Store.PeekException DTT.ProofSearchQuery)
-readQuery path = Store.decode <$> BS.readFile path
-```
-
 ### For developpers ###
 Installing Haskell-mode for Emacs will help.
 ```
