@@ -13,6 +13,7 @@ module Interface.Express.Express (
   , setDisplaySetting
   , setDisplayOptions
   , setPrewarmOptions
+  , setTypeCheckProver
   ) where
 
 import Yesod
@@ -52,9 +53,7 @@ import qualified DTS.TypeChecker as TY
 import qualified Interface.Tree as Tree
 import Interface.Text (SimpleText(..))
 import qualified ListT as LT (ListT, uncons, toList, take)
-import Control.Monad (when, forM)
-import qualified Data.ByteString as BS
-import qualified Data.Store as Store
+import Control.Monad (guard, when, forM)
 
 -- JSeM 用: 各文の N-best ノードを保持する IORef
 -- [(入力文, その文に対する [CCG.Node])] を格納
@@ -80,6 +79,7 @@ data ParsedTree = ParsedTree
   { ptNode     :: CCG.Node
   , ptQuery    :: UDTT.TypeCheckQuery
   , ptDiagrams :: [QT.DTTProofDiagram]
+  , ptQueries  :: [DTT.ProofSearchQuery] -- ^ the proof search queries launched for anaphora resolution during the type check
   }
 
 -- | Where the computation of the parse trees is (parse mode).
@@ -115,11 +115,17 @@ computeParsedTrees (NLI.SentenceAndParseTrees _ parseTrees) = do
   trees <- LT.toList parseTrees
   let total = length trees
   hPutStrLn stderr $ "[Express] " ++ show total ++ " parse trees found; type checking"
+  -- With a prover registered by setTypeCheckProver, type check here and record the proof search queries
+  mProver <- readIORef currentProverRef
+  nmax <- readIORef currentNTypeCheckRef
+  verbose <- readIORef currentVerboseRef
   parsed <- forM (zip [0..] trees) $ \(i, NLI.ParseTreeAndFelicityChecks node _ tcq tcResults) -> do
     setProgress (ParseProgress StageTypeChecking i total)
-    diagrams <- map fst <$> LT.toList tcResults
+    (diagrams, queries) <- case mProver of
+      Just prover -> typeCheckRecordingQueries prover verbose nmax tcq
+      Nothing -> (\ds -> (map fst ds, [])) <$> LT.toList tcResults
     hPutStrLn stderr $ "[Express] type checked " ++ show (i+1) ++ "/" ++ show total
-    return (ParsedTree node tcq diagrams)
+    return (ParsedTree node tcq diagrams queries)
   setProgress (ParseProgress StageDone total total)
   return parsed
   where setProgress = atomicWriteIORef currentParseProgressRef
@@ -347,6 +353,59 @@ setDisplayOptions mDepth noShowCat noShowSem leafVert = do
 
 data App = App
 
+-- parse mode 用: TypeCheck に用いる prover と設定を登録する。
+-- showExpress の前に登録すると、構文木ごとの TypeCheck の途中で prover に渡された ProofSearchQuery が記録される。
+setTypeCheckProver :: CP.ParseSetting -> QT.Prover -> IO ()
+setTypeCheckProver ps prover = do
+  atomicWriteIORef currentProverRef (Just prover)
+  atomicWriteIORef currentNTypeCheckRef (CP.nTypeCheck ps)
+  atomicWriteIORef currentVerboseRef (CP.verbose ps)
+
+-- prover に渡された ProofSearchQuery を IORef に記録してから、 prover に渡す
+recordingProver :: IORef [DTT.ProofSearchQuery] -> QT.Prover -> QT.Prover
+recordingProver ref prover psq = do
+  lift $ atomicModifyIORef' ref (\qs -> (qs ++ [psq], ()))
+  prover psq
+
+-- TypeCheckQuery を型検査し、証明図と ProofSearchQuery を返す。
+-- 手順は NLI.parseWithTypeCheck と同じ（型を 1 回推論し、得られた型が type か kind であることを確かめる）。
+typeCheckRecordingQueries :: QT.Prover -> Bool -> Int -> UDTT.TypeCheckQuery -> IO ([QT.DTTProofDiagram], [DTT.ProofSearchQuery])
+typeCheckRecordingQueries prover verbose nmax tcq = do
+  ref <- newIORef []
+  let UDTT.Judgment sig ctx trm _ = tcq
+      prover' = recordingProver ref prover
+  diags <- LT.toList $ NLI.takeNbest nmax $ do
+    diag <- TY.typeInfer prover' verbose $ UDTT.TypeInferQuery sig ctx trm
+    guard $ case DTT.typ (Tree.node diag) of
+              DTT.Type -> True
+              DTT.Kind -> True
+              _ -> False
+    return diag
+  queries <- readIORef ref
+  return (diags, nubBy (\a b -> Store.encode a == Store.encode b) queries)
+
+-- /parsing での表示用に、記録された ProofSearchQuery に保存ボタンや Signature トグルに必要な情報を付ける
+data AnaphoraQueryView = AnaphoraQueryView
+  { aqIdx    :: Int                   -- ^ タブ内での通し番号（1 始まり）
+  , aqKey    :: TS.Text               -- ^ toggleSignature 用の要素 id のサフィックス
+  , aqQuery  :: DWN.ProofSearchQuery
+  , aqSig    :: DWN.Signature
+  , aqParams :: [(TS.Text, TS.Text)]  -- ^ 保存用 URL のクエリパラメータ
+  }
+
+anaphoraQueryViews :: Int -> [DTT.ProofSearchQuery] -> [AnaphoraQueryView]
+anaphoraQueryViews tabNum psqs =
+  [ AnaphoraQueryView
+      { aqIdx    = i
+      , aqKey    = TS.pack ("anaphora-" ++ show tabNum ++ "-" ++ show i)
+      , aqQuery  = psqWN
+      , aqSig    = sigWN
+      , aqParams = [("tab", TS.pack (show tabNum)), ("idx", TS.pack (show i))]
+      }
+  | (i, psq) <- zip [1..] psqs
+  , let psqWN@(DWN.ProofSearchQuery sigWN _ _) = DWN.fromDeBruijnProofSearchQuery psq
+  ]
+
 -- normalize signature for stable PSQ keys
 normalizeSignature :: DTT.Signature -> DTT.Signature
 normalizeSignature =
@@ -370,6 +429,7 @@ mkYesod "App" [parseRoutes|
 /proofsearch/start ProofStartR GET
 /span SpanR GET
 /span/node NodeR GET
+/parsing/anaphora/query/bin AnaphoraQueryBinR GET
 /proofcache/progress ProofCacheProgressR GET
 /proofcache/marks ProofCacheMarksR GET
 /export/sem ExportSemR GET
@@ -838,6 +898,8 @@ getParsingR = do
           -- tabs個のType Check Query と Type Check Diagram
           let tcqs = map ptQuery trees
               tcds = map ptDiagrams trees
+              -- 照応解決用の ProofSearchQuery
+              anaphoraViews = zipWith anaphoraQueryViews tabs (map ptQueries trees)
 
           let tcdLengths = Prelude.map Prelude.length tcds
           liftIO $ putStrLn $ "length: " ++ show tcdLengths
@@ -873,7 +935,7 @@ getParsingR = do
 
                 <div class="container-tab">
                   <div .tab-wrap>
-                    $forall (tabNum, node, tcq, tcdList, tabClass, score, leafNodes) <- Data.List.zip7 tabs nodes tcqs tcds tabClasses scores leafNodesList
+                    $forall (tabNum, node, tcq, tcdList, tabClass, score, (leafNodes, aqs)) <- Data.List.zip7 tabs nodes tcqs tcds tabClasses scores (zip leafNodesList anaphoraViews)
                       <input id="TAB-#{tabNum}" type="radio" name="TAB" class="tab-switch" :tabNum == 1:checked>
                       <label for="TAB-#{tabNum}" class=#{tabClass}>#{tabNum} (score: #{score})
                       <div class="tab-content">
@@ -898,6 +960,25 @@ getParsingR = do
                           $else
                             <div class="tab-tcds-content">
                               <div .tab-tcds-inner>^{Prelude.mapM_ (WE.widgetizeWith dsp) $ tcdList}
+                        <div class="panel tab-psq">
+                          <h1>Proof Search Query (Anaphora Resolution)
+                          $if Data.List.null aqs
+                            <p .tab-psq-empty>No proof search was launched during type checking.
+                          $else
+                            $forall aq <- aqs
+                              <div .ps-section .tab-psq-item>
+                                <div .ps-title>
+                                  <span .ps-badge .ps-badge-anaphora>Query #{aqIdx aq}
+                                  <a .btn .btn-save href=@?{(AnaphoraQueryBinR, aqParams aq)} download>保存
+                                <div .tab-psq-body>
+                                  <div class="tab-tcq-content-inference">^{WE.widgetizeWith dsp (aqQuery aq)}
+                                  <div .ps-sig>
+                                    <button type="button" .btn id="ps-sig-btn-#{aqKey aq}" onclick="toggleSignature('#{aqKey aq}')">Show Signature
+                                    <div .ps-sig-body id="ps-sig-body-#{aqKey aq}" style="display: none">
+                                      $if Data.List.null (aqSig aq)
+                                        <span .ps-sig-empty>(empty)
+                                      $else
+                                        <div class="tab-tcq-content-inference">^{WE.widgetizeWith dsp (aqSig aq)}
                         $if WE.lexicalItemsPosition dsp == WE.LexBottom
                           <div class="panel tab-leaves">
                             <h2>Lexical Items
@@ -1639,6 +1720,38 @@ getExportSemTextR = do
           addHeader "Content-Type" "text/plain; charset=utf-8"
           sendResponse (TypedContent "text/plain" (toContent txt))
   where
+    (!!?) :: [a] -> Int -> Maybe a
+    (!!?) xs n = if n < 0 || n >= length xs then Nothing else Just (xs !! n)
+
+-- Binary export: a proof search query launched for anaphora resolution
+getAnaphoraQueryBinR :: Handler TypedContent
+getAnaphoraQueryBinR = do
+  mpr <- liftIO $ readIORef currentParseResultRef
+  mTab <- lookupGetParam "tab"
+  mIdx <- lookupGetParam "idx"
+  let parseInt :: TS.Text -> Maybe Int
+      parseInt = readMaybe . TS.unpack
+      tab = maybe 1 id (mTab >>= parseInt)
+      idx = maybe 1 id (mIdx >>= parseInt)
+  case mpr of
+    Nothing -> plainText "ParseResult is not set"
+    Just _ -> do
+      -- The parse trees (with the recorded queries) are computed once by showExpress
+      trees <- liftIO $ either (const []) id <$> waitParsedTrees
+      case (trees !!? (tab - 1)) >>= (\tree -> ptQueries tree !!? (idx - 1)) of
+        Nothing -> plainText "Invalid tab/idx"
+        Just psq -> do
+          let bs :: BS.ByteString
+              bs = Store.encode psq
+              fname = TS.pack $ "anaphora-query-tab" ++ show tab ++ "-" ++ show idx ++ ".bin"
+          addHeader "Content-Type" "application/octet-stream"
+          addHeader "Content-Disposition" (TS.concat ["attachment; filename=\"", fname, "\""])
+          return $ TypedContent "application/octet-stream" (toContent bs)
+  where
+    plainText :: TS.Text -> Handler TypedContent
+    plainText msg = do
+      addHeader "Content-Type" "text/plain; charset=utf-8"
+      return $ TypedContent typePlain (toContent msg)
     (!!?) :: [a] -> Int -> Maybe a
     (!!?) xs n = if n < 0 || n >= length xs then Nothing else Just (xs !! n)
 

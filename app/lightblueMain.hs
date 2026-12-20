@@ -360,7 +360,8 @@ lightblueMain (Options lang commands style proverName filepath beamW nParse nTyp
                          I.TREE -> False
                          I.POSTAG -> True
       case style of
-        I.EXPRESS ->
+        I.EXPRESS -> do
+          Express.setTypeCheckProver parseSetting prover
           Express.showExpress displaySetting mExpressBrowser parseSetting parseResult
         _ -> do
           S.hPutStrLn handle $ I.headerOf style
