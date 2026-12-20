@@ -58,7 +58,7 @@ setupLexicon sentence = do
   case nltkWords of
     Just nltkWords' -> do
       let tokens = map word nltkWords'
-          lexicon = concat $ map fromNLTKtoCCG nltkWords'
+          lexicon = (concat $ map fromNLTKtoCCG nltkWords') ++ complexWords
       return (tokens, lexicon)
     Nothing -> do
       T.hPutStrLn IO.stderr $ T.concat ["Error in NLTK pos tagging: ", sentence]
@@ -93,14 +93,16 @@ terminator = UDTT.Ann (UDTT.Lam UDTT.Top) (DTT.Pi DTT.Entity DTT.Type)
 fromNLTKtoCCG :: NLTKword -> [Node]
 fromNLTKtoCCG (NLTKword w p lm) = case p of
   _ | lw `elem` ["n't","not"] && p == "RB" -> lx "RB" (vp `SL` vp) negOperator2
+    | lw == "either" -> lx p (s `SL` s `SL` CONJ `SL` s) eitherSR  -- NLTK tags it as CC or DT
   "NNP"  -> nounPhrase (properNameSR w)
   "NNPS" -> nounPhrase (properNameSR w)
   "PRP"  -> pronoun
   "PRP$" -> lx "PRP$" detSubj (possessiveSR owner) ++ lx "PRP$" detObj (possessiveSR owner)
   "DT"   -> determiner
   "PDT"  -> determiner
-  "NN"   -> lx "NN" N (commonNounSR l)
-  "NNS"  -> lx "NNS" N (commonNounSR l)
+  "NN"   -> lx "NN" N (commonNounWithAxioms l)
+  "NNS"  -> lx "NNS" N (commonNounWithAxioms l)
+  "RP"   -> lx "RP" (vp `BS` vp) (adverbSR l)
   "JJ"   -> adjectiveEntries
   "JJR"  -> adjectiveEntries
   "JJS"  -> adjectiveEntries
@@ -118,7 +120,6 @@ fromNLTKtoCCG (NLTKword w p lm) = case p of
               "and"    -> lx "CC" CONJ andSR
               "but"    -> lx "CC" CONJ andSR
               "or"     -> lx "CC" CONJ orSR
-              "either" -> lx "CC" (s `SL` s `SL` CONJ `SL` s) eitherSR
               _        -> lx "_" PUNCT (sid,[])
   "."    -> lx "." PERIOD (sid,[])
   _ | p `elem` ["VB","VBD","VBG","VBN","VBP","VBZ"] -> verbEntries
@@ -167,7 +168,8 @@ fromNLTKtoCCG (NLTKword w p lm) = case p of
                       ("poss", DTT.Pi DTT.Entity (DTT.Pi DTT.Entity DTT.Type)) : pronSig lw)
     -- determiners
     determiner
-      | lw `elem` ["a","an","some"] = dets existentialSR
+      | lw `elem` ["a","an"] = dets existentialSR ++ lx p (vp `SL` N) predicativeSR
+      | lw == "some" = dets existentialSR
       | lw `elem` ["every","each","all","any"] = dets universalSR
       | lw == "no" = dets negativeSR
       | lw `elem` ["the","this","that","these","those"] = dets definiteSR
@@ -176,6 +178,8 @@ fromNLTKtoCCG (NLTKword w p lm) = case p of
     dets sr = lx p detSubj sr ++ lx p detObj sr
     -- \n.\p.\v.(u:(x:entity)×nx⊤)×p(π1u)v
     existentialSR = ((Lam (Lam (Lamvec (Sigma (Sigma Entity (App (App (Var 3) (Var 0)) terminator)) (Appvec 1 (App (Var 2) (Proj Fst (Var 0)))))))), [])
+    -- predicative indefinite (as in "is a holiday"): \n.\x.\c.nxc
+    predicativeSR = ((Lam (Lam (Lam (App (App (Var 2) (Var 1)) (Var 0))))), [])
     -- \n.\p.\v.(u:(x:entity)×nx⊤)→p(π1u)v
     universalSR = ((Lam (Lam (Lamvec (Pi (Sigma Entity (App (App (Var 3) (Var 0)) terminator)) (Appvec 1 (App (Var 2) (Proj Fst (Var 0)))))))), [])
     -- \n.\p.\v.¬((u:(x:entity)×nx⊤)×p(π1u)v)
@@ -225,3 +229,39 @@ fromNLTKtoCCG (NLTKword w p lm) = case p of
     objectControlSR op = ((Lam (Lam (Lam (Lam (Sigma Entity (Sigma (App (App (App (App (Con op) (Var 2)) (Var 4)) (App (App (Var 3) (Var (if l == "promise" then 2 else 4))) terminator)) (Var 0)) (App (Var 2) (Var 1)))))))), [(op, DTT.Pi DTT.Entity (DTT.Pi DTT.Entity (DTT.Pi DTT.Type (DTT.Pi DTT.Entity DTT.Type))))])
     -- \y.\x.\c.(u:x=y)×cu
     copulaSR = ((Lam (Lam (Lam (Sigma (Eq Entity (Var 1) (Var 2)) (App (Var 1) (Var 0)))))), [])
+
+-- | @AI-generated
+--
+-- Lexical items for multi-word expressions that the part-of-speech tags do not
+-- put together, such as phrasal verbs and compound nouns.
+complexWords :: [Node]
+complexWords = concat [
+  mylex ["walk in","walks in","walked in"] "comp" vp (predSR 1 "walk_in"),
+  mylex ["come in","comes in","came in"] "comp" vp (predSR 1 "come_in"),
+  mylex ["sit down","sits down","sat down"] "comp" vp (predSR 1 "sit_down"),
+  mylex ["assistant professor","assistant professors"] "comp" N (commonNounWithAxioms "assistant_professor")
+  ]
+  where vp = S [] `BS` NP []
+
+-- | @AI-generated
+--
+-- The semantic representation of a common noun, whose signature also carries
+-- the background axioms about the noun (see `backgroundAxioms`).
+commonNounWithAxioms :: T.Text -> (UDTTpreterm, Signature)
+commonNounWithAxioms n = let (sr, sg) = commonNounSR n in (sr, sg ++ backgroundAxioms n)
+
+-- | @AI-generated
+--
+-- Background axioms about a common noun, given as constants in the signature.
+-- A tentative way to give background knowledge until it is designed properly:
+-- for example, "woman" brings @woman_female : (x:entity)->(s:entity)->woman(x,s)->female(x)@,
+-- which lets the pronoun "she" find a woman as its antecedent.
+backgroundAxioms :: T.Text -> Signature
+backgroundAxioms n
+  | n `elem` ["woman","girl","professor","assistant_professor"] = implies "female"
+  | n `elem` ["man","boy"] = implies "male"
+  | otherwise = []
+  where
+    -- (x:entity)->(s:entity)->n(x,s)->q(x)
+    implies q = [ (T.concat [n, "_", q], DTT.Pi DTT.Entity (DTT.Pi DTT.Entity (DTT.Pi (DTT.App (DTT.App (DTT.Con n) (DTT.Var 1)) (DTT.Var 0)) (DTT.App (DTT.Con q) (DTT.Var 2)))))
+                , (q, DTT.Pi DTT.Entity DTT.Type) ]
