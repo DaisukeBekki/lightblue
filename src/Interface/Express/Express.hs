@@ -48,9 +48,7 @@ import qualified Interface.Tree as Tree
 import Interface.Text (SimpleText(..))
 import Data.Char (toLower)
 import qualified ListT as LT (ListT, uncons, toList, take)
-import Control.Monad (when)
-import Control.Monad.Trans.Class (lift)
-import Control.Applicative ((<|>))
+import Control.Monad (guard, when)
 import qualified Data.ByteString as BS
 import qualified Data.Store as Store
 
@@ -305,20 +303,26 @@ recordingProver ref prover psq = do
   prover psq
 
 -- TypeCheckQuery を型検査し、証明図と ProofSearchQuery を返す。
+-- 手順は NLI.parseWithTypeCheck と同じ（型を 1 回推論し、得られた型が type か kind であることを確かめる）。
 typeCheckRecordingQueries :: QT.Prover -> Bool -> Int -> UDTT.TypeCheckQuery -> IO TabTypeCheck
 typeCheckRecordingQueries prover verbose nmax tcq = do
   ref <- newIORef []
-  let prover' = recordingProver ref prover
-      tcqKind = tcq { UDTT.typ = DTT.Kind }
-      lts = TY.typeCheck prover' verbose tcq <|> TY.typeCheck prover' verbose tcqKind
-      lts' = if nmax < 0 then lts else LT.take nmax lts
-  diags <- LT.toList lts'
+  let UDTT.Judgment sig ctx trm _ = tcq
+      prover' = recordingProver ref prover
+  diags <- LT.toList $ NLI.takeNbest nmax $ do
+    diag <- TY.typeInfer prover' verbose $ UDTT.TypeInferQuery sig ctx trm
+    guard $ case DTT.typ (Tree.node diag) of
+              DTT.Type -> True
+              DTT.Kind -> True
+              _ -> False
+    return diag
   queries <- readIORef ref
   return $ TabTypeCheck diags (nubBy (\a b -> Store.encode a == Store.encode b) queries)
 
 -- /parsing 用: 各タブの TypeCheckの結果を得る。
-getParseTypeChecks :: NLI.ParseResult -> [UDTT.TypeCheckQuery] -> IO [TabTypeCheck]
-getParseTypeChecks pr tcqs = do
+-- TypeCheckQuery の取り出しは構文解析をやり直すので、getTcqs はキャッシュが無いときにだけ実行する。
+getParseTypeChecks :: NLI.ParseResult -> IO [UDTT.TypeCheckQuery] -> IO [TabTypeCheck]
+getParseTypeChecks pr getTcqs = do
   mCached <- readIORef currentParseTCRef
   case mCached of
     Just ttcs -> return ttcs
@@ -328,6 +332,7 @@ getParseTypeChecks pr tcqs = do
         Just prover -> do
           nmax <- readIORef currentNTypeCheckRef
           verbose <- readIORef currentVerboseRef
+          tcqs <- getTcqs
           mapM (typeCheckRecordingQueries prover verbose nmax) tcqs
         Nothing -> do
           tcds <- L.parseSentenceForDiagram pr
@@ -775,6 +780,8 @@ showExpress initialParseResult = do
   atomicWriteIORef mainThreadIdRef (Just tid)
   -- 初期ParseResultをIORefに保存
   atomicWriteIORef currentParseResultRef (Just initialParseResult)
+  -- 以前の ParseResult に対する型検査の結果を破棄
+  atomicWriteIORef currentParseTCRef Nothing
 
   -- 環境変数から表示設定を読み込み、反映
   applyEnvDisplayOptions
@@ -893,7 +900,7 @@ getParsingR = do
           tcqs <- liftIO $ L.parseSentenceForQuery pr
      
           -- 照応解決用の ProofSearchQuery も合わせて取得する
-          ttcs <- liftIO $ getParseTypeChecks pr tcqs
+          ttcs <- liftIO $ getParseTypeChecks pr (return tcqs)
           let tcds = map ttcDiagrams ttcs
               anaphoraViews = zipWith anaphoraQueryViews tabs (map ttcQueries ttcs)
 
@@ -1690,8 +1697,7 @@ getAnaphoraQueryBinR = do
   case mpr of
     Nothing -> plainText "ParseResult is not set"
     Just pr -> do
-      tcqs <- liftIO $ L.parseSentenceForQuery pr
-      ttcs <- liftIO $ getParseTypeChecks pr tcqs
+      ttcs <- liftIO $ getParseTypeChecks pr (L.parseSentenceForQuery pr)
       case (ttcs !!? (tab - 1)) >>= (\ttc -> ttcQueries ttc !!? (idx - 1)) of
         Nothing -> plainText "Invalid tab/idx"
         Just psq -> do

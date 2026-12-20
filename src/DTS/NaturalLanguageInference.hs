@@ -28,6 +28,7 @@ module DTS.NaturalLanguageInference (
   , NodeSelector
   , DiagramSelector
   , sequentialTypeCheckExpress
+  , takeNbest
   ) where
 
 import Control.Monad (join,guard)        --base
