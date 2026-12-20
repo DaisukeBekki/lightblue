@@ -1,13 +1,14 @@
 {-# LANGUAGE OverloadedStrings, DeriveGeneric #-}
 
 {-|
-Module      : Parser.Language.Japanese.Lexicon
+Module      : Parser.Language.English.Lexicon
 Copyright   : (c) Daisuke Bekki, 2016
 Licence     : All right reserved
 Maintainer  : Daisuke Bekki <bekki@is.ocha.ac.jp>
 Stability   : beta
+AI-policy   : mixed
 
-A Japanese CCG lexicon.
+An English CCG lexicon.
 -}
 
 module Parser.Language.English.Lexicon (
@@ -72,6 +73,8 @@ sid = UDTT.Lam (UDTT.Var 0)
 terminator :: UDTT.Preterm
 terminator = UDTT.Ann (UDTT.Lam UDTT.Top) (DTT.Pi DTT.Entity DTT.Type)
 
+-- | @AI-generated
+-- | Lexical items for an NLTK (Penn Treebank) word and part-of-speech tag.
 fromNLTKtoCCG :: NLTKword -> [Node]
 fromNLTKtoCCG (NLTKword word pos) = case (word,pos) of
   (w,"NNP") -> mylex [w] "NNP" (NP []) (properNameSR w)
