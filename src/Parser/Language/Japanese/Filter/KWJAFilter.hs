@@ -37,9 +37,9 @@ type ConjMap = M.Map (T.Text, T.Text) T.Text
 type OpenWordsMap = M.Map T.Text [(T.Text, [T.Text])]
 
 -- | kwjaを用いたフィルタリング関数を返す
-kwjaFilter :: TL.Text -> IO (Int -> Int -> [CCG.Node] -> [CCG.Node])
-kwjaFilter text = do
-    kwjaDatas <- KW.callKWJA $ TL.toStrict text
+-- | kwjaDatas is KWJA's analysis of the text (Resident.analyze), which lightblue runs once for each sentence
+kwjaFilter :: [KW.KWJAData] -> TL.Text -> IO (Int -> Int -> [CCG.Node] -> [CCG.Node])
+kwjaFilter kwjaDatas text = do
     lb <- getEnv "LIGHTBLUE"
     katuyoulist <- JK.parseKatuyouFromPath $ concat [lb,"src/Parser/Language/Japanese/Juman/JUMAN.katuyou"]
     let conjmap = KF.getConjMap katuyoulist

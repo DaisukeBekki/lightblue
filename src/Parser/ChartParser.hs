@@ -30,8 +30,7 @@ import qualified Data.Map as M         --container
 import qualified Parser.CCG as CCG --(Node, unaryRules, binaryRules, trinaryRules, isCONJ, cat, SimpleText)
 --import qualified Parser.PartialParsing as Partial --lightblue
 import Parser.Language (LangOptions(..)) --lightblue
-import qualified Parser.Language.Japanese.Juman.CallJuman as Juman
-import qualified Parser.Language.Japanese.Lexicon as JP (LexicalItems, setupLexicon, emptyCategories, myLexicon)
+import qualified Parser.Language.Japanese.Lexicon as JP (LexicalItems, purifyText, setupLexicon, emptyCategories)
 import qualified Parser.Language.Japanese.Templates as LT
 import qualified Parser.Language.English.Lexicon as EN (setupLexicon)
 import qualified DTS.QueryTypes as QT
@@ -80,10 +79,16 @@ parse :: ParseSetting
 parse parseSetting@ParseSetting{..} sentence 
   | sentence == T.empty = return M.empty -- returns an empty chart, otherwise foldl returns a runtime error when text is empty
   | otherwise = do
-      (tokens,lexicon) <- case langOptions of
-        JpOptions _ _ _ _ _ _ _ _ _ -> JP.setupLexicon langOptions sentence
-        EnOptions _ _ _ _ _         -> EN.setupLexicon sentence
-      nodeFilter <- nodeFilterBuilder langOptions $ T.concat tokens
+      (tokens,lexicon,analysis) <- case langOptions of
+        JpOptions{} -> do
+          let sentence' = JP.purifyText langOptions sentence
+          analysis <- morphAnalyzer langOptions sentence'
+          (tokens,lexicon) <- JP.setupLexicon langOptions sentence' analysis
+          return (tokens,lexicon,analysis)
+        EnOptions{} -> do
+          (tokens,lexicon) <- EN.setupLexicon sentence
+          return (tokens,lexicon,[])
+      nodeFilter <- nodeFilterBuilder langOptions analysis $ T.concat tokens
       -- mapM_ T.putStrLn tokens
       let (chart,_,_) = foldl' (chartAccumulator parseSetting lexicon nodeFilter) 
                                (M.empty,0,[])

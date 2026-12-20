@@ -137,10 +137,10 @@ typeInfer prover verbose tiq@(UDTTdB.TypeInferQuery sig ctx trm) = do
       diagramP <- typeCheck' $ UDTTdB.Judgment sig ctx termP (DTTdB.Pi (DTTdB.Disj termA termB) DTTdB.Type)
       let termP' = DTTdB.trm $ node diagramP
           termPL = DTTdB.betaReduce $ DTTdB.App termP' termL'
-          termPM = DTTdB.betaReduce $ DTTdB.App termP' (DTTdB.Iota DTTdB.Fst (DTTdB.Var 0))
-          termPN = DTTdB.betaReduce $ DTTdB.App termP' (DTTdB.Iota DTTdB.Snd (DTTdB.Var 0))
+          termPM = DTTdB.betaReduce $ DTTdB.App (DTTdB.shiftIndices termP'  1 0) (DTTdB.Iota DTTdB.Fst (DTTdB.Var 0))
+          termPN = DTTdB.betaReduce $ DTTdB.App (DTTdB.shiftIndices termP'  1 0) (DTTdB.Iota DTTdB.Snd (DTTdB.Var 0))
       diagramM <- typeCheck' $ UDTTdB.Judgment sig ctx termM (DTTdB.Pi termA termPM)
-      diagramN <- typeCheck' $ UDTTdB.Judgment sig ctx termM (DTTdB.Pi termB termPN)
+      diagramN <- typeCheck' $ UDTTdB.Judgment sig ctx termN (DTTdB.Pi termB termPN)
       let termM' = DTTdB.trm $ node diagramM
           termN' = DTTdB.trm $ node diagramN
       return' verbose $ Tree QT.DisjE (DTTdB.Judgment sig ctx (DTTdB.Unpack termP' termL' termM' termN') termPL) [diagramL,diagramP,diagramM,diagramN]

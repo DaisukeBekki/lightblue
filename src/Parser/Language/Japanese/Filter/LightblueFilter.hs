@@ -31,7 +31,8 @@ import Parser.LangOptions (defaultJpOptions)
 import qualified Parser.Language.Japanese.Templates as CCG-- lightblue (verbSR,verbCat)
 import qualified Parser.Language.Japanese.MyLexicon as CCG
 import qualified Parser.Language.Japanese.Lexicon as CCG
-import qualified Parser.Language.Japanese.Juman.CallJuman as JU
+import Parser.Language (morphAnalyzer) --lightblue
+import qualified Parser.Language.Japanese.Juman.Resident as JU
 import qualified DTS.DTTdeBruijn as DTS
 import qualified Parser.ABC as ABC
 -- import qualified Interface as I -- lightblue
@@ -58,7 +59,7 @@ nullFilter :: Filter
 nullFilter = \_ -> return (\_ _ -> id) 
 
 -- MorphAnalyzerName = JUMAN | JUMANPP | KWJA
-morphAnalyzer = JU.JUMANPP
+morphaName = JU.JUMANPP
 
 ifDebug :: Maybe (Int,Int)
 ifDebug = Nothing    -- No Dump
@@ -299,9 +300,11 @@ createFilterFrom' compVerbList abcVerbList (c:cs) =
 
 getVerbPosConjDaihyo :: T.Text -> T.Text -> IO (T.Text)
 getVerbPosConjDaihyo fstverb sndverb = do
-  --lexResource <- CCG.lexicalResourceBuilder morphAnalyzer
+  --lexResource <- CCG.lexicalResourceBuilder morphaName
   langOptions <- defaultJpOptions
-  (_,lexicon) <- CCG.setupLexicon langOptions sndverb
+  let sndverb' = CCG.purifyText langOptions sndverb
+  analysis <- morphAnalyzer langOptions sndverb'
+  (_,lexicon) <- CCG.setupLexicon langOptions sndverb' analysis
   -- let lexicon = CCG.lookupLexicon sndverb lexicon'
   if null lexicon then D.trace ("Empty lexicon") (return $ (""))
   else do

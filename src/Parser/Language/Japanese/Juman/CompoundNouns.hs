@@ -2,7 +2,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 
 {-|
-Module      : Parser.Japanese.CallJuman
+Module      : Parser.Language.Japanese.Juman.CompoundNouns
 Copyright   : (c) Daisuke Bekki, 2024
 Licence     : All right reserved
 Maintainer  : Daisuke Bekki <bekki@is.ocha.ac.jp>
@@ -10,33 +10,27 @@ Stability   : beta
 
 A module for compound nouns in Japanese.
 -}
-module Parser.Language.Japanese.Juman.CallJuman (
-  MorphAnalyzerName(..)
-  , findCompoundNouns
+module Parser.Language.Japanese.Juman.CompoundNouns (
+  findCompoundNouns
   ) where
 
 import Prelude as P
-import qualified Data.Char as C           --base
 import qualified Data.Text.Lazy as T      --text
 import qualified Data.Text.Lazy.IO as T   --text
-import qualified Shelly as S              -- shelly
+-- import qualified Shelly as S              -- shelly
 import Parser.CCG
 import qualified Parser.Language.Japanese.Templates as TPL
-  
-data MorphAnalyzerName = JUMAN | JUMANPP | KWJA deriving (Eq,Show)
-instance Read MorphAnalyzerName where
-  readsPrec _ r =
-    [(JUMAN,s) | (x,s) <- lex r, map C.toLower x == "juman"]
-    ++ [(JUMANPP,s) | (x,s) <- lex r, map C.toLower x == "jumanpp"]
-    ++ [(KWJA,s) | (x,s) <- lex r, map C.toLower x == "kwja"]
+import qualified Parser.KWJA as KW        --parserModules
+import qualified Text.Juman as J          --nlp-tools
+
 
 -- | Main function: jumaCompoundNouns
--- |   given a sentence, returns a list of compound nouns
-findCompoundNouns :: MorphAnalyzerName -> T.Text -> IO [Node]
-findCompoundNouns morphaName sentence = do
-  jumanData <- callMorphologicalAnalyzer morphaName sentence
-  -- mapM_ printJumanData jumanData
-  return $ map jumanNoun2Node $ findCompNouns [] jumanData
+-- |   given the morphological analysis of a sentence, returns a list of compound nouns
+findCompoundNouns :: [KW.KWJAData] -> [Node]
+findCompoundNouns analysis =
+  map jumanNoun2Node $ findCompNouns []
+    [ (T.fromStrict n, T.fromStrict hinsi, T.fromStrict saibunrui, T.fromStrict katuyokei)
+    | KW.Juman (J.JumanWord n _ _ hinsi _ saibunrui _ _ _ katuyokei _ _) <- analysis ]
 
 type PhoneticForm = T.Text
 type POS = T.Text
@@ -48,28 +42,29 @@ printJumanData :: JumanData -> IO()
 printJumanData (ph,pos,posd,conj) = do
   T.putStrLn $ T.concat [ph, "/", pos, "/", posd, "/", conj]
 
-callMorphologicalAnalyzer :: MorphAnalyzerName -> T.Text -> IO [JumanData]
-callMorphologicalAnalyzer morphaName sentence = do
-  let command = case morphaName of
-        JUMAN   -> \s -> T.concat ["echo \"", s, "\" | juman"]
-        JUMANPP -> \s -> T.concat ["echo \"", s, "\" | jumanpp"]
-        KWJA    -> \s -> T.concat ["kwja --text \"", s, "\""]
-  maOutput <- S.shelly $ S.silently $ S.escaping False $ S.cmd $ S.fromText $ T.toStrict $ command sentence
-  return $ map toJumanData $ excludeCommentLines morphaName $ T.lines $ T.fromStrict maOutput
-  where 
-    -- | EOSまでの行を取得し、@+*から始まる行を除外する
-    excludeCommentLines :: MorphAnalyzerName -> [T.Text] -> [T.Text] 
-    excludeCommentLines morphanName = 
-      filter (\x -> not (isCommentLineOf morphanName x)) . P.takeWhile (/= "EOS") 
-    -- | Check if the given text is a prefix of any of the given prefixes
-    isCommentLineOf :: MorphAnalyzerName -> T.Text -> Bool
-    isCommentLineOf morphanName x = any (`T.isPrefixOf` x) $ case morphanName of
-      JUMAN   -> ["@"]
-      JUMANPP -> ["@"]
-      KWJA    -> ["@","*","+","#"]
-    -- | (表層,品詞,品詞細分,（動詞なら）活用形)の4つ組を取得
-    toJumanData :: T.Text -> JumanData 
-    toJumanData = (\l -> ((l!!0),(l!!3),(l!!5),(l!!9))) . T.split (== ' ')
+-- | No longer called: findCompoundNouns receives the analysis from Resident.analyze.
+-- callMorphologicalAnalyzer :: MorphAnalyzerName -> T.Text -> IO [JumanData]
+-- callMorphologicalAnalyzer morphaName sentence = do
+--   let command = case morphaName of
+--         JUMAN   -> \s -> T.concat ["echo \"", s, "\" | juman"]
+--         JUMANPP -> \s -> T.concat ["echo \"", s, "\" | jumanpp"]
+--         KWJA    -> \s -> T.concat ["kwja --text \"", s, "\""]
+--   maOutput <- S.shelly $ S.silently $ S.escaping False $ S.cmd $ S.fromText $ T.toStrict $ command sentence
+--   return $ map toJumanData $ excludeCommentLines morphaName $ T.lines $ T.fromStrict maOutput
+--   where 
+--     -- | EOSまでの行を取得し、@+*から始まる行を除外する
+--     excludeCommentLines :: MorphAnalyzerName -> [T.Text] -> [T.Text] 
+--     excludeCommentLines morphanName = 
+--       filter (\x -> not (isCommentLineOf morphanName x)) . P.takeWhile (/= "EOS") 
+--     -- | Check if the given text is a prefix of any of the given prefixes
+--     isCommentLineOf :: MorphAnalyzerName -> T.Text -> Bool
+--     isCommentLineOf morphanName x = any (`T.isPrefixOf` x) $ case morphanName of
+--       JUMAN   -> ["@"]
+--       JUMANPP -> ["@"]
+--       KWJA    -> ["@","*","+","#"]
+--     -- | (表層,品詞,品詞細分,（動詞なら）活用形)の4つ組を取得
+--     toJumanData :: T.Text -> JumanData 
+--     toJumanData = (\l -> ((l!!0),(l!!3),(l!!5),(l!!9))) . T.split (== ' ')
 
 data JumanCompNoun = 
   JumanCompCN [T.Text] 

@@ -3,8 +3,9 @@
 
 import Options.Applicative hiding (style) --optparse-applicative
 import Control.Applicative (optional)     --base
-import Control.Monad (forM)               --base
+import Control.Monad (forM, when)         --base
 import Data.Char (toLower)
+import Data.Maybe (fromMaybe)               --base
 import ListT (toList)                     --list-t
 import qualified Data.Text.Lazy as T      --text
 import qualified Data.Text.Lazy.IO as T   --text
@@ -21,7 +22,7 @@ import qualified Parser.ChartParser as CP
 import qualified Parser.PartialParsing as CP
 import qualified Parser.Language.Japanese.Lexicon as JLEX
 import qualified Parser.Language.Japanese.MyLexicon as JLEX
-import qualified Parser.Language.Japanese.Juman.CallJuman as Juman
+import qualified Parser.Language.Japanese.Juman.Resident as Resident
 import qualified Parser.Language.Japanese.Filter as JFilter
 import Parser.Language.Japanese.Filter.KNPFilter (knpFilter)    --lightblue
 import Parser.Language.Japanese.Filter.KWJAFilter (kwjaFilter)  --lightblue
@@ -29,7 +30,6 @@ import qualified Parser.Language.English.Lexicon as ELEX
 import Parser.Language (LangOptions(..))
 import Parser.LangOptions (defaultJpOptions,defaultEnOptions)
 import qualified Interface as I
-import qualified System.Environment as Env
 import qualified Interface.Text as T
 import qualified Interface.HTML as I
 import qualified Interface.PrintParseResult as PPR
@@ -46,7 +46,7 @@ import qualified JSeM as JSeM                         --jsem
 import qualified ML.Exp.Classification.Bounded as NLP --nlp-tools
 import qualified DTS.Prover.Oracle.Oracle as Oracle
 
-data Options = Options Lang Command I.Style NLI.ProverName FilePath Int Int Int Int Int Int Bool Bool Bool Bool (Maybe Int) Bool Bool Bool (Maybe ExpressBrowser) (Maybe LexicalPos) Bool (Maybe FilePath) Bool
+data Options = Options Lang Command I.Style NLI.ProverName FilePath Int Int Int Int Int Int Bool Bool Bool Bool (Maybe Int) Bool Bool Bool (Maybe Express.Browser) (Maybe Express.LexicalItemsPosition) Bool (Maybe FilePath) Bool
 
 data Command =
   Parse I.ParseOutput
@@ -58,30 +58,22 @@ data Command =
   | Test
     deriving (Show, Eq)
 
-data Lang = JP Juman.MorphAnalyzerName JFilter.FilterName | EN deriving (Show, Eq)
+data Lang = JP Resident.MorphAnalyzerName JFilter.FilterName | EN deriving (Show, Eq)
 
--- | Browser selection for Express mode
-data ExpressBrowser = BrowserDefault | BrowserChrome | BrowserFirefox
-  deriving (Show, Eq)
-
--- | Lexical Items position for Express
-data LexicalPos = LexTop | LexBottom | LexNone
-  deriving (Show, Eq)
-
-lexicalPosReader :: ReadM LexicalPos
+lexicalPosReader :: ReadM Express.LexicalItemsPosition
 lexicalPosReader = eitherReader $ \s ->
   case map toLower s of
-    "top"    -> Right LexTop
-    "bottom" -> Right LexBottom
-    "none"   -> Right LexNone
+    "top"    -> Right Express.LexTop
+    "bottom" -> Right Express.LexBottom
+    "none"   -> Right Express.LexNone
     _        -> Left "Expected one of: top|bottom|none"
 
-expressBrowserReader :: ReadM ExpressBrowser
+expressBrowserReader :: ReadM Express.Browser
 expressBrowserReader = eitherReader $ \s ->
   case map toLower s of
-    "default" -> Right BrowserDefault
-    "chrome"  -> Right BrowserChrome
-    "firefox" -> Right BrowserFirefox
+    "default" -> Right Express.BrowserDefault
+    "chrome"  -> Right Express.BrowserChrome
+    "firefox" -> Right Express.BrowserFirefox
     _         -> Left "Expected one of: default|chrome|firefox"
 
 -- <$> :: (a -> b) -> Parser a -> Parser b
@@ -93,7 +85,7 @@ jpParser = JP
     ( long "ma"
       <> short 'm' 
       <> metavar "juman|jumanpp|kwja"
-      <> value Juman.KWJA
+      <> value Resident.KWJA
       <> help "Specify morphological analyzer (default: KWJA)" )
   <*> option auto
     ( long "filter"
@@ -308,17 +300,23 @@ main = customExecParser p opts >>= lightblueMain
 lightblueMain :: Options -> IO ()
 lightblueMain (Options lang commands style proverName filepath beamW nParse nTypeCheck nProof maxDepth maxTime noTypeCheck noInference ifTime verbose mDepth noShowCat noShowSem leafVertical mExpressBrowser mLexPos enableOracle mOracleEmbedding enableNegativeOracle) = do
   start <- Time.getCurrentTime
-  langOptions <- case lang of
+  (langOptions, stopAnalyzer) <- case lang of
                    JP morphaName filterName -> do
                         jpo <- defaultJpOptions
-                        return $ jpo {
-                          morphaName = morphaName,
+                        -- the KWJA filter reads KWJA's analysis (its basic phrase lines)
+                        let morphaName' = if filterName == JFilter.KWJA then Resident.KWJA else morphaName
+                        when (morphaName' /= morphaName) $
+                          S.hPutStrLn S.stderr "--filter kwja reads KWJA's analysis, so -m kwja is used."
+                        (analyzer, stopAnalyzer) <- Resident.buildAnalyzer morphaName'
+                        return (jpo {
+                          morphaName = morphaName',
+                          morphAnalyzer = analyzer,
                           nodeFilterBuilder = case filterName of
-                                                JFilter.KNP  -> knpFilter
+                                                JFilter.KNP  -> \_ -> knpFilter -- KNP runs its own analysis
                                                 JFilter.KWJA -> kwjaFilter
-                                                JFilter.NONE -> \_ -> return (\_ _ -> id) 
-                          }
-                   EN -> return defaultEnOptions
+                                                JFilter.NONE -> \_ _ -> return (\_ _ -> id) 
+                          }, stopAnalyzer)
+                   EN -> return (defaultEnOptions, return ())
   contents <- case filepath of
                 "-" -> T.getContents
                 _   -> T.readFile filepath
@@ -327,12 +325,22 @@ lightblueMain (Options lang commands style proverName filepath beamW nParse nTyp
       parseSetting = CP.ParseSetting langOptions beamW nParse nTypeCheck nProof ifPurify ifDebug noInference verbose
   -- | Main routine
   lightblueMainLocal commands parseSetting contents
+  -- | Stop the morphological analyzer (if it has been started)
+  stopAnalyzer
   -- | Show execution time
   stop <- Time.getCurrentTime
   if ifTime
      then S.hPutStrLn S.stderr $ "Total Execution Time: " ++ (show $ Time.diffUTCTime stop start)
      else return ()
   where
+    -- | The display setting for Express (the options --depth, --noShowCat, --noShowSem, --leafVertical, --lexicalPos)
+    displaySetting = Express.defaultDisplaySetting {
+        Express.defaultExpandDepth   = fromMaybe (Express.defaultExpandDepth Express.defaultDisplaySetting) mDepth
+      , Express.showCat              = not noShowCat
+      , Express.showSem              = not noShowSem
+      , Express.leafVertical         = leafVertical
+      , Express.lexicalItemsPosition = fromMaybe (Express.lexicalItemsPosition Express.defaultDisplaySetting) mLexPos
+      }
     -- |
     -- | Parse command
     -- |
@@ -353,30 +361,12 @@ lightblueMain (Options lang commands style proverName filepath beamW nParse nTyp
                          I.POSTAG -> True
       case style of
         I.EXPRESS -> do
-          case mDepth of
-            Just d -> Env.setEnv "LB_EXPRESS_DEPTH" (show d)
-            Nothing -> return ()
-          Env.setEnv "LB_EXPRESS_NOSHOWCAT" (if noShowCat then "1" else "0")
-          Env.setEnv "LB_EXPRESS_NOSHOWSEM" (if noShowSem then "1" else "0")
-          Env.setEnv "LB_EXPRESS_LEAFVERTICAL" (if leafVertical then "1" else "0")
-          -- Lexical Items position
-          case mLexPos of
-            Just LexTop    -> Env.setEnv "LB_EXPRESS_LEXICALPOS" "top"
-            Just LexBottom -> Env.setEnv "LB_EXPRESS_LEXICALPOS" "bottom"
-            Just LexNone   -> Env.setEnv "LB_EXPRESS_LEXICALPOS" "none"
-            Nothing        -> return ()
-          Env.setEnv "LB_EXPRESS_START" "parsing"
-          -- Browser selection for Express
-          case mExpressBrowser of
-            Just BrowserChrome  -> Env.setEnv "LB_EXPRESS_BROWSER" "chrome"
-            Just BrowserFirefox -> Env.setEnv "LB_EXPRESS_BROWSER" "firefox"
-            Just BrowserDefault -> Env.setEnv "LB_EXPRESS_BROWSER" "default"
-            Nothing             -> return ()
           Express.setTypeCheckProver parseSetting prover
-        _ -> return ()
-      S.hPutStrLn handle $ I.headerOf style
-      _ <- PPR.printParseResult handle style 1 noTypeCheck posTagOnly "input" parseResult
-      S.hPutStrLn handle $ I.footerOf style
+          Express.showExpress displaySetting mExpressBrowser parseSetting parseResult
+        _ -> do
+          S.hPutStrLn handle $ I.headerOf style
+          _ <- PPR.printParseResult handle style 1 noTypeCheck posTagOnly "input" parseResult
+          S.hPutStrLn handle $ I.footerOf style
     --
     -- | JSeM command
     -- 
@@ -405,22 +395,8 @@ lightblueMain (Options lang commands style proverName filepath beamW nParse nTyp
               S.hPutStrLn handle $ "No JSeM data matched."
             (j:_) -> do
               let sentences = postpend (map T.fromStrict $ J.premises j) (T.fromStrict $ J.hypothesis j)
-              -- 表示オプション
-              case mDepth of
-                Just d -> Env.setEnv "LB_EXPRESS_DEPTH" (show d)
-                Nothing -> return ()
-              Env.setEnv "LB_EXPRESS_NOSHOWCAT" (if noShowCat then "1" else "0")
-              Env.setEnv "LB_EXPRESS_NOSHOWSEM" (if noShowSem then "1" else "0")
-              Env.setEnv "LB_EXPRESS_LEAFVERTICAL" (if leafVertical then "1" else "0")
-              Env.setEnv "LB_EXPRESS_START" "inference"
-              -- Browser selection for Express
-              case mExpressBrowser of
-                Just BrowserChrome  -> Env.setEnv "LB_EXPRESS_BROWSER" "chrome"
-                Just BrowserFirefox -> Env.setEnv "LB_EXPRESS_BROWSER" "firefox"
-                Just BrowserDefault -> Env.setEnv "LB_EXPRESS_BROWSER" "default"
-                Nothing             -> return ()
               -- Express を起動
-              Express.showExpressInference parseSetting prover [("dummy",DTT.Entity)] [] sentences
+              Express.showExpressInference displaySetting mExpressBrowser parseSetting prover [("dummy",DTT.Entity)] [] sentences
         _ -> do
           S.hPutStrLn handle $ I.headerOf style
           pairs <- forM parsedJSeM'' $ \j -> do
@@ -443,7 +419,7 @@ lightblueMain (Options lang commands style proverName filepath beamW nParse nTyp
                           (decisiveLabel:_) -> decisiveLabel
             S.putStrLn $ "\nPrediction: " ++ (show prediction) ++ "\nGround truth: " ++ (show groundTruth) ++ "\n"
             return (prediction, groundTruth)
-          T.putStrLn $ T.fromStrict $ NLP.showClassificationReport pairs
+          T.putStrLn $ T.fromStrict $ NLP.showClassificationReport 5 pairs -- 5: the length of the labels shown in the confusion matrix (the former default)
           S.hPutStrLn handle $ I.footerOf style
     -- | 
     -- | Numeration command
@@ -453,13 +429,15 @@ lightblueMain (Options lang commands style proverName filepath beamW nParse nTyp
           sentences = T.lines contents
       S.hPutStrLn handle $ I.headerOf style
       case langOptions of
-        JpOptions _ _ _ _ _ _ _ _ _ -> 
+        JpOptions{} -> 
           mapM_ (\(sid,sentence) -> do
-            (_,numeration) <- JLEX.setupLexicon langOptions sentence
+            let sentence' = JLEX.purifyText langOptions sentence
+            analysis <- morphAnalyzer langOptions sentence'
+            (_,numeration) <- JLEX.setupLexicon langOptions sentence' analysis
             S.hPutStrLn handle $ I.interimOf style $ "[" ++ (show sid) ++ "]"
             mapM_ ((T.hPutStrLn handle) . (I.printLexicalItem style)) numeration
             ) $ zip ([1..]::[Int]) sentences
-        EnOptions _ _ _ _ _ -> 
+        EnOptions{} -> 
           putStrLn "English version of printNumeration function will be implemented soon."
       S.hPutStrLn handle $ I.footerOf style
     -- |
