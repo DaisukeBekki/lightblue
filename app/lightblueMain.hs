@@ -355,10 +355,10 @@ lightblueMain (Options lang commands style proverName filepath beamW nParse nTyp
             QT.oracle = maybeOracle,
             QT.enableNegativeOracle = enableNegativeOracle
             }
-          parseResult = NLI.parseWithTypeCheck parseSetting prover [("dummy",DTT.Entity)] [] $ T.lines contents
-          posTagOnly = case output of 
+          posTagOnly = case output of
                          I.TREE -> False
                          I.POSTAG -> True
+      parseResult <- NLI.parseWithTypeCheck parseSetting prover [("dummy",DTT.Entity)] [] $ T.lines contents
       case style of
         I.EXPRESS -> do
           Express.setTypeCheckProver parseSetting prover
@@ -407,7 +407,7 @@ lightblueMain (Options lang commands style proverName filepath beamW nParse nTyp
             StrictT.putStrLn $ J.hypothesis j
             S.putStr "\n"
             let sentences = postpend (map T.fromStrict $ J.premises j) (T.fromStrict $ J.hypothesis j)
-                parseResult = NLI.parseWithTypeCheck parseSetting prover [("dummy",DTT.Entity)] [] sentences
+            parseResult <- NLI.parseWithTypeCheck parseSetting prover [("dummy",DTT.Entity)] [] sentences
             inferenceLabels <- PPR.printParseResult handle style 1 noTypeCheck False title parseResult
             let groundTruth = J.jsemLabel2YesNo $ J.answer j
                 -- The labels are listed per reading (a choice of parse trees and type check diagrams).
