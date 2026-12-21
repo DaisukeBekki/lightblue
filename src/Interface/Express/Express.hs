@@ -6,9 +6,14 @@
 module Interface.Express.Express (
     showExpress
   , showExpressInference
+  , Browser(..)
+  , WE.DisplaySetting(..)
+  , WE.defaultDisplaySetting
+  , WE.LexicalItemsPosition(..)
   , setDisplaySetting
   , setDisplayOptions
   , setPrewarmOptions
+  , setTypeCheckProver
   ) where
 
 import Yesod
@@ -20,8 +25,11 @@ import qualified Interface.Express.WidgetExpress as WE
 import qualified DTS.NaturalLanguageInference as NLI
 import Text.Julius (juliusFile)
 import  Text.Cassius (cassiusFile)
-import System.Process (callCommand)
+import Text.Lucius (luciusFile)
+import System.Process (createProcess, shell, waitForProcess, CreateProcess(..), StdStream(..))
 import Control.Concurrent (forkIO, threadDelay, myThreadId, ThreadId)
+import Control.Concurrent.MVar (MVar, newEmptyMVar, tryPutMVar, readMVar, tryReadMVar)
+import Data.Time.Clock (UTCTime, getCurrentTime, diffUTCTime)
 import System.IO (hPutStrLn, stderr)
 import Control.Exception (catch, IOException, try, SomeException, throwTo)
 import System.Info (os)
@@ -30,10 +38,9 @@ import System.IO.Unsafe (unsafePerformIO)
 import qualified Parser.CCG as CCG (Node, showScore, getLeafNodesFromNode, pf, cat, sem, sig, score)
 import qualified Parser.ChartParser as CP
 import qualified Parser.LangOptions as PL (defaultJpOptions)
-import qualified Parser.Language.Japanese.Lexicon as JP (setupLexicon)
+import qualified Parser.Language.Japanese.Lexicon as JP (purifyText)
 import qualified Parser.PartialParsing as Partial
 import qualified Data.Map as M
-import System.Environment (lookupEnv)
 import System.Exit (exitSuccess, ExitCode(..))
 import Text.Read (readMaybe)
 import qualified Data.Store as Store
@@ -45,11 +52,8 @@ import qualified DTS.UDTTdeBruijn as UDTT
 import qualified DTS.TypeChecker as TY
 import qualified Interface.Tree as Tree
 import Interface.Text (SimpleText(..))
-import Data.Char (toLower)
 import qualified ListT as LT (ListT, uncons, toList, take)
-import Control.Monad (when)
-import qualified Data.ByteString as BS
-import qualified Data.Store as Store
+import Control.Monad (guard, when, forM)
 
 -- JSeM 用: 各文の N-best ノードを保持する IORef
 -- [(入力文, その文に対する [CCG.Node])] を格納
@@ -69,6 +73,69 @@ data TCStatus = TCNotStarted | TCInProgress | TCDone [QT.DTTProofDiagram] | TCFa
 {-# NOINLINE currentParseResultRef #-}
 currentParseResultRef :: IORef (Maybe NLI.ParseResult)
 currentParseResultRef = unsafePerformIO $ newIORef Nothing
+
+-- | One parse tree of the sentence with its type check query and type check diagrams (parse mode)
+data ParsedTree = ParsedTree
+  { ptNode     :: CCG.Node
+  , ptQuery    :: UDTT.TypeCheckQuery
+  , ptDiagrams :: [QT.DTTProofDiagram]
+  , ptQueries  :: [DTT.ProofSearchQuery] -- ^ the proof search queries launched for anaphora resolution during the type check
+  }
+
+-- | Where the computation of the parse trees is (parse mode).
+-- | The page will use it to show the progress.
+data ParseStage = StageParsing | StageTypeChecking | StageDone
+  deriving (Eq, Show)
+
+-- | ParseProgress stage done total: done is the number of parse trees whose type check is done,
+-- | total is the number of parse trees (0 while parsing)
+data ParseProgress = ParseProgress ParseStage Int Int
+
+{-# NOINLINE currentParseProgressRef #-}
+currentParseProgressRef :: IORef ParseProgress
+currentParseProgressRef = unsafePerformIO $ newIORef (ParseProgress StageParsing 0 0)
+
+-- | The parse trees of the sentence, computed only once in the background by showExpress.
+-- | The handlers wait for it with readMVar. Left holds an error message.
+-- | When the computation of the parse trees started
+{-# NOINLINE currentParseStartRef #-}
+currentParseStartRef :: IORef (Maybe UTCTime)
+currentParseStartRef = unsafePerformIO $ newIORef Nothing
+
+{-# NOINLINE currentParsedTreesVar #-}
+currentParsedTreesVar :: MVar (Either TS.Text [ParsedTree])
+currentParsedTreesVar = unsafePerformIO newEmptyMVar
+
+-- | Go through the ParseResult once: parse, then type check each parse tree.
+-- | (A ParseResult holds ListT IO, which runs the parser again each time it is read.)
+computeParsedTrees :: NLI.ParseResult -> IO [ParsedTree]
+computeParsedTrees (NLI.SentenceAndParseTrees _ parseTrees) = do
+  getCurrentTime >>= atomicWriteIORef currentParseStartRef . Just
+  setProgress (ParseProgress StageParsing 0 0)
+  trees <- LT.toList parseTrees
+  let total = length trees
+  hPutStrLn stderr $ "[Express] " ++ show total ++ " parse trees found; type checking"
+  -- With a prover registered by setTypeCheckProver, type check here and record the proof search queries
+  mProver <- readIORef currentProverRef
+  nmax <- readIORef currentNTypeCheckRef
+  verbose <- readIORef currentVerboseRef
+  parsed <- forM (zip [0..] trees) $ \(i, NLI.ParseTreeAndFelicityChecks node _ tcq tcResults) -> do
+    setProgress (ParseProgress StageTypeChecking i total)
+    (diagrams, queries) <- case mProver of
+      Just prover -> typeCheckRecordingQueries prover verbose nmax tcq
+      Nothing -> (\ds -> (map fst ds, [])) <$> LT.toList tcResults
+    hPutStrLn stderr $ "[Express] type checked " ++ show (i+1) ++ "/" ++ show total
+    return (ParsedTree node tcq diagrams queries)
+  setProgress (ParseProgress StageDone total total)
+  return parsed
+  where setProgress = atomicWriteIORef currentParseProgressRef
+computeParsedTrees _ = do
+  atomicWriteIORef currentParseProgressRef (ParseProgress StageDone 0 0)
+  return []
+
+-- | Wait until the parse trees are computed
+waitParsedTrees :: IO (Either TS.Text [ParsedTree])
+waitParsedTrees = readMVar currentParsedTreesVar
 
 {-# NOINLINE currentDiscourseNodesRef #-}
 currentDiscourseNodesRef :: IORef (Maybe [SentenceProgress])
@@ -94,6 +161,16 @@ currentNTypeCheckRef = unsafePerformIO $ newIORef 1
 {-# NOINLINE currentNProofRef #-}
 currentNProofRef :: IORef Int
 currentNProofRef = unsafePerformIO $ newIORef 1
+
+-- | The ParseSetting given on the command line (language options, morphological analyzer,
+-- node filter, beam width). The handlers that parse a part of the sentence again use it.
+{-# NOINLINE currentParseSettingRef #-}
+currentParseSettingRef :: IORef (Maybe CP.ParseSetting)
+currentParseSettingRef = unsafePerformIO $ newIORef Nothing
+
+-- | Set the ParseSetting used when a part of the sentence is parsed again.
+setParseSetting :: CP.ParseSetting -> IO ()
+setParseSetting ps = atomicWriteIORef currentParseSettingRef (Just ps)
 
 {-# NOINLINE currentVerboseRef #-}
 currentVerboseRef :: IORef Bool
@@ -276,6 +353,59 @@ setDisplayOptions mDepth noShowCat noShowSem leafVert = do
 
 data App = App
 
+-- parse mode 用: TypeCheck に用いる prover と設定を登録する。
+-- showExpress の前に登録すると、構文木ごとの TypeCheck の途中で prover に渡された ProofSearchQuery が記録される。
+setTypeCheckProver :: CP.ParseSetting -> QT.Prover -> IO ()
+setTypeCheckProver ps prover = do
+  atomicWriteIORef currentProverRef (Just prover)
+  atomicWriteIORef currentNTypeCheckRef (CP.nTypeCheck ps)
+  atomicWriteIORef currentVerboseRef (CP.verbose ps)
+
+-- prover に渡された ProofSearchQuery を IORef に記録してから、 prover に渡す
+recordingProver :: IORef [DTT.ProofSearchQuery] -> QT.Prover -> QT.Prover
+recordingProver ref prover psq = do
+  lift $ atomicModifyIORef' ref (\qs -> (qs ++ [psq], ()))
+  prover psq
+
+-- TypeCheckQuery を型検査し、証明図と ProofSearchQuery を返す。
+-- 手順は NLI.parseWithTypeCheck と同じ（型を 1 回推論し、得られた型が type か kind であることを確かめる）。
+typeCheckRecordingQueries :: QT.Prover -> Bool -> Int -> UDTT.TypeCheckQuery -> IO ([QT.DTTProofDiagram], [DTT.ProofSearchQuery])
+typeCheckRecordingQueries prover verbose nmax tcq = do
+  ref <- newIORef []
+  let UDTT.Judgment sig ctx trm _ = tcq
+      prover' = recordingProver ref prover
+  diags <- LT.toList $ NLI.takeNbest nmax $ do
+    diag <- TY.typeInfer prover' verbose $ UDTT.TypeInferQuery sig ctx trm
+    guard $ case DTT.typ (Tree.node diag) of
+              DTT.Type -> True
+              DTT.Kind -> True
+              _ -> False
+    return diag
+  queries <- readIORef ref
+  return (diags, nubBy (\a b -> Store.encode a == Store.encode b) queries)
+
+-- /parsing での表示用に、記録された ProofSearchQuery に保存ボタンや Signature トグルに必要な情報を付ける
+data AnaphoraQueryView = AnaphoraQueryView
+  { aqIdx    :: Int                   -- ^ タブ内での通し番号（1 始まり）
+  , aqKey    :: TS.Text               -- ^ toggleSignature 用の要素 id のサフィックス
+  , aqQuery  :: DWN.ProofSearchQuery
+  , aqSig    :: DWN.Signature
+  , aqParams :: [(TS.Text, TS.Text)]  -- ^ 保存用 URL のクエリパラメータ
+  }
+
+anaphoraQueryViews :: Int -> [DTT.ProofSearchQuery] -> [AnaphoraQueryView]
+anaphoraQueryViews tabNum psqs =
+  [ AnaphoraQueryView
+      { aqIdx    = i
+      , aqKey    = TS.pack ("anaphora-" ++ show tabNum ++ "-" ++ show i)
+      , aqQuery  = psqWN
+      , aqSig    = sigWN
+      , aqParams = [("tab", TS.pack (show tabNum)), ("idx", TS.pack (show i))]
+      }
+  | (i, psq) <- zip [1..] psqs
+  , let psqWN@(DWN.ProofSearchQuery sigWN _ _) = DWN.fromDeBruijnProofSearchQuery psq
+  ]
+
 -- normalize signature for stable PSQ keys
 normalizeSignature :: DTT.Signature -> DTT.Signature
 normalizeSignature =
@@ -284,6 +414,7 @@ normalizeSignature =
 
 mkYesod "App" [parseRoutes|
 /parsing ParsingR GET
+/parsing/progress ParsingProgressR GET
 /inference InferenceR GET
 /inference/progress InfProgressR GET
 /inference/col InfColR GET
@@ -298,6 +429,7 @@ mkYesod "App" [parseRoutes|
 /proofsearch/start ProofStartR GET
 /span SpanR GET
 /span/node NodeR GET
+/parsing/anaphora/query/bin AnaphoraQueryBinR GET
 /proofcache/progress ProofCacheProgressR GET
 /proofcache/marks ProofCacheMarksR GET
 /export/sem ExportSemR GET
@@ -309,32 +441,64 @@ mkYesod "App" [parseRoutes|
 
 instance Yesod App
 
-showExpressInference :: CP.ParseSetting -> QT.Prover -> DTT.Signature -> DTT.Context -> [T.Text] -> IO ()
-showExpressInference ps _prover _signtr _contxt sentences = do
+-- | Browser selection for Express
+data Browser = BrowserDefault | BrowserChrome | BrowserFirefox
+  deriving (Show, Eq)
+
+-- | The shell command that opens the given URL in the chosen browser
+openBrowserCommand :: Maybe Browser -> String -> String
+openBrowserCommand mBrowser url =
+  case os of
+    "darwin" ->
+      case mBrowser of
+        Just BrowserChrome  -> "open -a \"Google Chrome\" " ++ url
+        Just BrowserFirefox -> "open -a \"Firefox\" " ++ url
+        _                   -> "open " ++ url
+    "linux"  ->
+      case mBrowser of
+        Just BrowserChrome  -> "google-chrome " ++ url ++ " || google-chrome-stable " ++ url ++ " || chromium " ++ url ++ " || chromium-browser " ++ url ++ " || xdg-open " ++ url
+        Just BrowserFirefox -> "firefox " ++ url ++ " || xdg-open " ++ url
+        _                   -> "xdg-open " ++ url
+    "mingw32" ->
+      case mBrowser of
+        Just BrowserChrome  -> "start chrome " ++ url
+        Just BrowserFirefox -> "start firefox " ++ url
+        _                   -> "start " ++ url
+    _        -> "echo 'Unsupported OS for auto-opening browser.'"
+
+-- | Open the start page in the browser and run the server
+serveExpress :: Maybe Browser -> String -> IO ()
+serveExpress mBrowser startPath = do
+  let port = 3000
+      url = "http://localhost:" ++ show port ++ startPath
+  putStrLn $ "Starting Yesod server on " ++ url
+  -- The browser command must not inherit stdin: the input text may be read lazily from stdin
+  -- after this point, and a child that reads stdin (e.g. xdg-open) would take it away.
+  _ <- forkIO $ do
+    (do (_, _, _, ph) <- createProcess (shell (openBrowserCommand mBrowser url)) { std_in = NoStream }
+        ec <- waitForProcess ph
+        when (ec /= ExitSuccess) $
+          hPutStrLn stderr $ "Failed to open browser: " ++ show ec
+      ) `catch` \e -> do
+      hPutStrLn stderr $ "Failed to open browser: " ++ show (e :: IOException)
+  warp port App
+
+-- | Express for an inference: the display setting, the browser, the ParseSetting and the prover
+-- | are given by the caller (lightblueMain)
+showExpressInference :: WE.DisplaySetting -> Maybe Browser -> CP.ParseSetting -> QT.Prover -> DTT.Signature -> DTT.Context -> [T.Text] -> IO ()
+showExpressInference dsp mBrowser ps _prover _signtr _contxt sentences = do
   tid <- myThreadId
   atomicWriteIORef mainThreadIdRef (Just tid)
-  -- 環境変数から表示設定を読み込み、反映
-  applyEnvDisplayOptions
+  setDisplaySetting dsp
 
   -- TypeCheck 設定を保持
   atomicWriteIORef currentProverRef (Just _prover)
+  setParseSetting ps
   atomicWriteIORef currentBaseSignatureRef _signtr
   atomicWriteIORef currentBaseContextRef _contxt
   atomicWriteIORef currentNTypeCheckRef (CP.nTypeCheck ps)
   atomicWriteIORef currentVerboseRef (CP.verbose ps)
   atomicWriteIORef currentNProofRef (CP.nProof ps)
-  -- Prewarm options (env override)
-  mTopK <- lookupEnv "LB_PREWARM_TOPK"
-  mPar  <- lookupEnv "LB_PREWARM_PARALLEL"
-  case (mTopK >>= readMaybe, mPar >>= readMaybe) of
-    (Just k, Just p) -> setPrewarmOptions k p
-    (Just k, Nothing) -> do
-      p <- readIORef currentPrewarmParallelRef
-      setPrewarmOptions k p
-    (Nothing, Just p) -> do
-      k <- readIORef currentPrewarmTopKRef
-      setPrewarmOptions k p
-    _ -> return ()
 
   -- 逐次パース
   let discourseLT = NLI.sequentialParsing ps sentences
@@ -526,42 +690,7 @@ showExpressInference ps _prover _signtr _contxt sentences = do
         build baseSig baseCtx 0
   return ()
 
-  let port = 3000
-  mStart <- lookupEnv "LB_EXPRESS_START"
-  let startPath = case mStart of
-                    Just s | map toLower s == "inference" -> "/inference"
-                    _ -> "/error"
-  let url = "http://localhost:" ++ show port ++ startPath
-
-  -- ブラウザ選択
-  mBrowser <- lookupEnv "LB_EXPRESS_BROWSER"
-  let browserSel = fmap (map toLower) mBrowser
-      openBrowserCommand =
-        case os of
-          "darwin" ->
-            case browserSel of
-              Just "chrome"  -> "open -a \"Google Chrome\" " ++ url
-              Just "firefox" -> "open -a \"Firefox\" " ++ url
-              _              -> "open " ++ url
-          "linux"  ->
-            case browserSel of
-              Just "chrome"  -> "google-chrome " ++ url ++ " || google-chrome-stable " ++ url ++ " || chromium " ++ url ++ " || chromium-browser " ++ url ++ " || xdg-open " ++ url
-              Just "firefox" -> "firefox " ++ url ++ " || xdg-open " ++ url
-              _              -> "xdg-open " ++ url
-          "mingw32" ->
-            case browserSel of
-              Just "chrome"  -> "start chrome " ++ url
-              Just "firefox" -> "start firefox " ++ url
-              _              -> "start " ++ url
-          _        -> "echo 'Unsupported OS for auto-opening browser.'"
-
-  putStrLn $ "Starting Yesod server on " ++ url
-
-  _ <- forkIO $ do
-    callCommand openBrowserCommand `catch` \e -> do
-      hPutStrLn stderr $ "Failed to open browser: " ++ show (e :: IOException)
-
-  warp port App
+  serveExpress mBrowser "/inference"
 
 getInferenceR :: Handler Html
 getInferenceR = do
@@ -687,78 +816,25 @@ getInfColR = do
 
 
 -- printExpressInterface を showExpress に変更し、ParseResult を引数に取る
-showExpress :: NLI.ParseResult -> IO ()
-showExpress initialParseResult = do
+-- | Express for a parse result: the display setting, the browser and the ParseSetting
+-- | are given by the caller (lightblueMain)
+showExpress :: WE.DisplaySetting -> Maybe Browser -> CP.ParseSetting -> NLI.ParseResult -> IO ()
+showExpress dsp mBrowser ps initialParseResult = do
   tid <- myThreadId
   atomicWriteIORef mainThreadIdRef (Just tid)
   -- 初期ParseResultをIORefに保存
   atomicWriteIORef currentParseResultRef (Just initialParseResult)
-
-  -- 環境変数から表示設定を読み込み、反映
-  applyEnvDisplayOptions
-
-  let port = 3000
-  mStart <- lookupEnv "LB_EXPRESS_START"
-  let startPath = case mStart of
-                    Just s | map toLower s == "parsing" -> "/parsing"
-                    _ -> "/error"
-  let url = "http://localhost:" ++ show port ++ startPath
-
-  -- ブラウザ選択（環境変数 LB_EXPRESS_BROWSER: chrome|firefox|default）
-  mBrowser <- lookupEnv "LB_EXPRESS_BROWSER"
-  let browserSel = fmap (map toLower) mBrowser
-      openBrowserCommand =
-        case os of
-          "darwin" ->
-            case browserSel of
-              Just "chrome"  -> "open -a \"Google Chrome\" " ++ url
-              Just "firefox" -> "open -a \"Firefox\" " ++ url
-              _              -> "open " ++ url
-          "linux"  ->
-            case browserSel of
-              Just "chrome"  -> "google-chrome " ++ url ++ " || google-chrome-stable " ++ url ++ " || chromium " ++ url ++ " || chromium-browser " ++ url ++ " || xdg-open " ++ url
-              Just "firefox" -> "firefox " ++ url ++ " || xdg-open " ++ url
-              _              -> "xdg-open " ++ url
-          "mingw32" ->
-            case browserSel of
-              Just "chrome"  -> "start chrome " ++ url
-              Just "firefox" -> "start firefox " ++ url
-              _              -> "start " ++ url
-          _        -> "echo 'Unsupported OS for auto-opening browser.'"
-
-  putStrLn $ "Starting Yesod server on " ++ url
-
+  setDisplaySetting dsp
+  setParseSetting ps
+  -- Compute the parse trees once, in the background, while the server starts
   _ <- forkIO $ do
-    callCommand openBrowserCommand `catch` \e -> do
-      hPutStrLn stderr $ "Failed to open browser: " ++ show (e :: IOException)
+    r <- try (computeParsedTrees initialParseResult)
+    _ <- tryPutMVar currentParsedTreesVar $ case r of
+           Right trees -> Right trees
+           Left e -> Left (TS.pack $ show (e :: SomeException))
+    return ()
 
-  warp port App
-
--- 環境変数 LB_EXPRESS_DEPTH / LB_EXPRESS_NOSHOWCAT / LB_EXPRESS_NOSHOWSEM から設定を反映
-applyEnvDisplayOptions :: IO ()
-applyEnvDisplayOptions = do
-  mDepthStr <- lookupEnv "LB_EXPRESS_DEPTH"
-  let mDepth = mDepthStr >>= readMaybe
-  mNoShowCat <- lookupEnv "LB_EXPRESS_NOSHOWCAT"
-  mNoShowSem <- lookupEnv "LB_EXPRESS_NOSHOWSEM"
-  mLeafVertical <- lookupEnv "LB_EXPRESS_LEAFVERTICAL"
-  mLexPos <- lookupEnv "LB_EXPRESS_LEXICALPOS"
-  let toBool v = case v of { Just "1" -> True; Just "true" -> True; Just "True" -> True; _ -> False }
-      toLexPos v = case fmap (map toLower) v of
-        Just "top"    -> WE.LexTop
-        Just "bottom" -> WE.LexBottom
-        Just "none"   -> WE.LexNone
-        _             -> WE.lexicalItemsPosition WE.defaultDisplaySetting
-      noShowCat = toBool mNoShowCat
-      noShowSem = toBool mNoShowSem
-      leafVert = toBool mLeafVertical
-      base = WE.defaultDisplaySetting
-      base' = maybe base (\d -> base { WE.defaultExpandDepth = d }) mDepth
-      base'' = if noShowCat then base' { WE.showCat = False } else base'
-      base''' = if noShowSem then base'' { WE.showSem = False } else base''
-      base'''' = base''' { WE.leafVertical = leafVert }
-      dsp = base'''' { WE.lexicalItemsPosition = toLexPos mLexPos }
-  atomicWriteIORef currentDisplaySettingRef dsp
+  serveExpress mBrowser "/parsing"
 
 getErrorR :: Handler Html
 getErrorR = do
@@ -775,7 +851,13 @@ getShutdownR = do
   case mTid of
     Just tid -> liftIO $ forkIO (threadDelay 100000 >> throwTo tid ExitSuccess) >> return ()
     Nothing  -> return ()
-  defaultLayout $ return ()
+  defaultLayout $ do
+    setTitle "lightblue: shut down"
+    [whamlet|
+      <div style="max-width:640px; margin:80px auto; text-align:center; font-family:Arial, sans-serif;">
+        <h2>The server has been shut down.
+        <p>You can close this tab.
+    |]
 
 getParsingR :: Handler Html
 getParsingR = do
@@ -793,9 +875,16 @@ getParsingR = do
           let text_sen = case pr of
                            NLI.SentenceAndParseTrees sentence _ -> sentence
                            _ -> T.empty
-          -- tabs個のnode
-          -- parseSentence' :: NLI.ParseResult -> IO ([CCG.Node])
-          nodes <- liftIO $ L.parseSentence' pr
+          -- While the parse trees are being computed, show the progress page instead
+          mDone <- liftIO $ tryReadMVar currentParsedTreesVar
+          when (maybe True (const False) mDone) $ parsingInProgressPage text_sen >>= sendResponse
+          -- The parse trees computed once by showExpress
+          eTrees <- liftIO waitParsedTrees
+          let trees = either (const []) id eTrees
+              nodes = map ptNode trees
+          case eTrees of
+            Left err -> liftIO $ hPutStrLn stderr $ "[Express] parsing failed: " ++ TS.unpack err
+            Right _ -> return ()
 
           -- 各 node ごとの葉ノードを取得
           let leafNodesList = map CCG.getLeafNodesFromNode nodes
@@ -806,13 +895,11 @@ getParsingR = do
           let numTabs = Prelude.length nodes
           let tabs = [1..numTabs]
 
-          -- tabs個のType Check Query
-          -- parseSentenceForQuery :: NLI.ParseResult -> IO ([UDTT.TypeCheckQuery])
-          tcqs <- liftIO $ L.parseSentenceForQuery pr
-     
-          -- tcds 
-          -- parseSentenceForDiagram :: NLI.ParseResult -> IO ([[QT.DTTProofDiagram]])
-          tcds <- liftIO $ L.parseSentenceForDiagram pr
+          -- tabs個のType Check Query と Type Check Diagram
+          let tcqs = map ptQuery trees
+              tcds = map ptDiagrams trees
+              -- 照応解決用の ProofSearchQuery
+              anaphoraViews = zipWith anaphoraQueryViews tabs (map ptQueries trees)
 
           let tcdLengths = Prelude.map Prelude.length tcds
           liftIO $ putStrLn $ "length: " ++ show tcdLengths
@@ -838,42 +925,62 @@ getParsingR = do
                     <div class="toggle-group">
                       <label for="cat-toggle" id="catbtn" class="toggle">cat
                       <label for="sem-toggle" id="sembtn" class="toggle">sem
-                      <a href=@{ShutdownR} class="btn-shutdown">終了</a>
+                      <a href=@{ShutdownR} class="btn-shutdown">終了
 
                 <input type="checkbox" id="cat-toggle" :catChecked:checked/>
                 <input type="checkbox" id="sem-toggle" :semChecked:checked/>
 
-                <div id="span-preview-title" class="span-preview-title"></div>
+                <div id="span-preview-title" class="span-preview-title">
                 <div id="span-preview-list" class="span-preview-list">
 
                 <div class="container-tab">
                   <div .tab-wrap>
-                    $forall (tabNum, node, tcq, tcdList, tabClass, score, leafNodes) <- Data.List.zip7 tabs nodes tcqs tcds tabClasses scores leafNodesList
+                    $forall (tabNum, node, tcq, tcdList, tabClass, score, (leafNodes, aqs)) <- Data.List.zip7 tabs nodes tcqs tcds tabClasses scores (zip leafNodesList anaphoraViews)
                       <input id="TAB-#{tabNum}" type="radio" name="TAB" class="tab-switch" :tabNum == 1:checked>
                       <label for="TAB-#{tabNum}" class=#{tabClass}>#{tabNum} (score: #{score})
                       <div class="tab-content">
                         $if WE.lexicalItemsPosition dsp == WE.LexTop
-                          <div class="tab-leaves">
+                          <div class="panel tab-leaves">
                             <h2>Lexical Items
                             <div .leaf-node-list :WE.leafVertical dsp:.vertical>
                               $forall leaf <- leafNodes
                                 <div .leaf-node-item>^{WE.widgetizeWith dsp leaf}
-                        <div class="tab-node">
-                          <h1>Syntactic Structures
-                        <div class="tab-node-content">
-                          <div .tab-node-inner>^{WE.widgetizeWith dsp node}
-                        <div class="tab-tcq">
+                        <div class="panel">
+                          <div class="tab-node">
+                            <h1>Syntactic Structures
+                          <div class="tab-node-content">
+                            <div .tab-node-inner>^{WE.widgetizeWith dsp node}
+                        <div class="panel tab-tcq">
                           <h1>Type Check Query
                           <div class="tab-tcq-content">^{WE.widgetizeWith dsp tcq}
-                        <div class="tab-tcd">
+                        <div class="panel tab-tcd">
                           <h1>Type Check Diagram
                           $if Data.List.null tcdList
                             <p .error-message>⚠️ Type Check Failed... ⚠️
                           $else
                             <div class="tab-tcds-content">
                               <div .tab-tcds-inner>^{Prelude.mapM_ (WE.widgetizeWith dsp) $ tcdList}
+                        <div class="panel tab-psq">
+                          <h1>Proof Search Query (Anaphora Resolution)
+                          $if Data.List.null aqs
+                            <p .tab-psq-empty>No proof search was launched during type checking.
+                          $else
+                            $forall aq <- aqs
+                              <div .ps-section .tab-psq-item>
+                                <div .ps-title>
+                                  <span .ps-badge .ps-badge-anaphora>Query #{aqIdx aq}
+                                  <a .btn .btn-save href=@?{(AnaphoraQueryBinR, aqParams aq)} download>保存
+                                <div .tab-psq-body>
+                                  <div class="tab-tcq-content-inference">^{WE.widgetizeWith dsp (aqQuery aq)}
+                                  <div .ps-sig>
+                                    <button type="button" .btn id="ps-sig-btn-#{aqKey aq}" onclick="toggleSignature('#{aqKey aq}')">Show Signature
+                                    <div .ps-sig-body id="ps-sig-body-#{aqKey aq}" style="display: none">
+                                      $if Data.List.null (aqSig aq)
+                                        <span .ps-sig-empty>(empty)
+                                      $else
+                                        <div class="tab-tcq-content-inference">^{WE.widgetizeWith dsp (aqSig aq)}
                         $if WE.lexicalItemsPosition dsp == WE.LexBottom
-                          <div class="tab-leaves">
+                          <div class="panel tab-leaves">
                             <h2>Lexical Items
                             <div .leaf-node-list :WE.leafVertical dsp:.vertical>
                               $forall leaf <- leafNodes
@@ -882,6 +989,43 @@ getParsingR = do
             myDesign
             myFunction
  
+-- | The page shown while the parse trees are being computed.
+-- | express.julius (initParsingProgress) polls /parsing/progress and reloads /parsing when they are ready.
+parsingInProgressPage :: T.Text -> Handler Html
+parsingInProgressPage text_sen = defaultLayout $ do
+  setTitle "lightblue: parsing"
+  [whamlet|
+    <div #parsing-progress .parsing-progress>
+      <h2>Parsing
+      <p .parsing-progress-sentence>#{text_sen}
+      <div .progress-track>
+        <div #progress-bar .progress-bar .indeterminate>
+      <p #progress-status .parsing-progress-status>Starting
+  |]
+  myDesign
+  myFunction
+
+-- | JSON: how far the computation of the parse trees is
+getParsingProgressR :: Handler Value
+getParsingProgressR = do
+  ParseProgress stage done total <- liftIO $ readIORef currentParseProgressRef
+  mDone <- liftIO $ tryReadMVar currentParsedTreesVar
+  mStart <- liftIO $ readIORef currentParseStartRef
+  now <- liftIO getCurrentTime
+  let elapsed :: Double
+      elapsed = maybe 0 (\t -> realToFrac (diffUTCTime now t)) mStart
+      stageName :: TS.Text
+      stageName = case stage of
+                    StageParsing      -> "parsing"
+                    StageTypeChecking -> "typecheck"
+                    StageDone         -> "done"
+  return $ object [ "stage" .= stageName
+                  , "done" .= done
+                  , "total" .= total
+                  , "elapsed" .= elapsed
+                  , "finished" .= maybe False (const True) mDone
+                  ]
+
 -- JSON: span parse results
 getSpanR :: Handler Value
 getSpanR = do
@@ -896,19 +1040,20 @@ getSpanR = do
       mStart <- lookupGetParam "start"
       mEnd <- lookupGetParam "end"
       mBeam <- lookupGetParam "beam"
+      mps <- liftIO $ readIORef currentParseSettingRef
       let beam :: Int
           beam = case mBeam >>= (readMaybe . TS.unpack) of
                    Just b -> b
-                   Nothing -> 32
-      chart <- liftIO $ L.parse beam text_sen
+                   Nothing -> maybe 32 CP.beamWidth mps
+      chart <- liftIO $ L.parse mps beam text_sen
       let entries = M.toList chart
           normalize :: TS.Text -> TS.Text
           normalize = TS.filter (\c -> not (c `elem` delims))
           delims :: [Char]
           delims = [' ', '　', '。', '、', '，', '．', ',', '.', '!', '！', '?', '？']
       -- Token-based span finder: substring -> (i,j)
-      jpOptions <- liftIO PL.defaultJpOptions
-      (tokens, _) <- liftIO $ JP.setupLexicon jpOptions text_sen
+      jpOptions <- liftIO $ maybe PL.defaultJpOptions (return . CP.langOptions) mps
+      let tokens = map T.singleton $ T.unpack $ JP.purifyText jpOptions text_sen -- no morphological analysis is needed for the tokens
       let tokensN = map (normalize . T.toStrict) tokens
           nTok = length tokensN
           matchSpan :: TS.Text -> Maybe (Int,Int)
@@ -948,7 +1093,7 @@ getSpanR = do
           case mSurface of
             Nothing -> return $ object ["nodes" .= ([] :: [TS.Text]), "message" .= ("No match" :: TS.Text)]
             Just surf -> do
-              subChart <- liftIO $ L.parse beam (T.fromStrict surf)
+              subChart <- liftIO $ L.parse mps beam (T.fromStrict surf)
               let prx = Partial.extractParseResult beam subChart
               case prx of
                 Partial.Failed -> return $ object ["nodes" .= ([] :: [TS.Text]), "message" .= ("No match" :: TS.Text)]
@@ -996,6 +1141,8 @@ myDesign = do
     toWidget $(cassiusFile "src/Interface/Express/templates/inference.cassius")
     toWidget $(cassiusFile "src/Interface/Express/templates/proofsearch.cassius")
     toWidget $(cassiusFile "src/Interface/Express/templates/toast.cassius")
+    toWidget $(luciusFile "src/Interface/Express/templates/progress.lucius")
+    toWidget $(cassiusFile "src/Interface/Express/templates/panels.cassius")
 
 -- julius file for javascript
 myFunction :: Widget
@@ -1489,25 +1636,26 @@ getNodeR = do
       mIndex <- lookupGetParam "index"
       let parseInt :: TS.Text -> Maybe Int
           parseInt = readMaybe . TS.unpack
+      mps <- liftIO $ readIORef currentParseSettingRef
       let beam :: Int
           beam = case mBeam >>= parseInt of
                    Just b -> b
-                   Nothing -> 32
+                   Nothing -> maybe 32 CP.beamWidth mps
           idx :: Int
           idx = case mIndex >>= parseInt of
                   Just i -> i
                   Nothing -> 0
       chart <- liftIO $ case (mStart >>= parseInt, mEnd >>= parseInt, mSurface) of
-                          (Just _, Just _, _) -> L.parse beam text_sen
-                          (_, _, Just surf)   -> L.parse beam (T.fromStrict surf)
-                          _                   -> L.parse beam text_sen
+                          (Just _, Just _, _) -> L.parse mps beam text_sen
+                          (_, _, Just surf)   -> L.parse mps beam (T.fromStrict surf)
+                          _                   -> L.parse mps beam text_sen
       let entries = M.toList chart
           normalize :: TS.Text -> TS.Text
           normalize = TS.filter (\c -> not (c `elem` delims))
           delims :: [Char]
           delims = [' ', '　', '。', '、', '，', '．', ',', '.', '!', '！', '?', '？']
-      jpOptions <- liftIO PL.defaultJpOptions
-      (tokens, _) <- liftIO $ JP.setupLexicon jpOptions text_sen
+      jpOptions <- liftIO $ maybe PL.defaultJpOptions (return . CP.langOptions) mps
+      let tokens = map T.singleton $ T.unpack $ JP.purifyText jpOptions text_sen -- no morphological analysis is needed for the tokens
       let tokensN = map (normalize . T.toStrict) tokens
           nTok = length tokensN
           matchSpan :: TS.Text -> Maybe (Int,Int)
@@ -1534,7 +1682,7 @@ getNodeR = do
                    case mSurface of
                      Nothing -> return Nothing
                      Just surf -> do
-                       subChart <- liftIO $ L.parse beam (T.fromStrict surf)
+                       subChart <- liftIO $ L.parse mps beam (T.fromStrict surf)
                        let prSub = Partial.extractParseResult beam subChart
                        case prSub of
                          Partial.Failed   -> return Nothing
@@ -1557,8 +1705,8 @@ getExportSemTextR = do
   mpr <- liftIO $ readIORef currentParseResultRef
   case mpr of
     Nothing -> sendResponse (TypedContent "text/plain" (toContent ("ParseResult is not set" :: TS.Text)))
-    Just pr -> do
-      nodes <- liftIO $ L.parseSentence' pr
+    Just _ -> do
+      nodes <- liftIO $ map ptNode . either (const []) id <$> waitParsedTrees
       mTab <- lookupGetParam "tab"
       let parseInt :: TS.Text -> Maybe Int
           parseInt = readMaybe . TS.unpack
@@ -1575,14 +1723,46 @@ getExportSemTextR = do
     (!!?) :: [a] -> Int -> Maybe a
     (!!?) xs n = if n < 0 || n >= length xs then Nothing else Just (xs !! n)
 
+-- Binary export: a proof search query launched for anaphora resolution
+getAnaphoraQueryBinR :: Handler TypedContent
+getAnaphoraQueryBinR = do
+  mpr <- liftIO $ readIORef currentParseResultRef
+  mTab <- lookupGetParam "tab"
+  mIdx <- lookupGetParam "idx"
+  let parseInt :: TS.Text -> Maybe Int
+      parseInt = readMaybe . TS.unpack
+      tab = maybe 1 id (mTab >>= parseInt)
+      idx = maybe 1 id (mIdx >>= parseInt)
+  case mpr of
+    Nothing -> plainText "ParseResult is not set"
+    Just _ -> do
+      -- The parse trees (with the recorded queries) are computed once by showExpress
+      trees <- liftIO $ either (const []) id <$> waitParsedTrees
+      case (trees !!? (tab - 1)) >>= (\tree -> ptQueries tree !!? (idx - 1)) of
+        Nothing -> plainText "Invalid tab/idx"
+        Just psq -> do
+          let bs :: BS.ByteString
+              bs = Store.encode psq
+              fname = TS.pack $ "anaphora-query-tab" ++ show tab ++ "-" ++ show idx ++ ".bin"
+          addHeader "Content-Type" "application/octet-stream"
+          addHeader "Content-Disposition" (TS.concat ["attachment; filename=\"", fname, "\""])
+          return $ TypedContent "application/octet-stream" (toContent bs)
+  where
+    plainText :: TS.Text -> Handler TypedContent
+    plainText msg = do
+      addHeader "Content-Type" "text/plain; charset=utf-8"
+      return $ TypedContent typePlain (toContent msg)
+    (!!?) :: [a] -> Int -> Maybe a
+    (!!?) xs n = if n < 0 || n >= length xs then Nothing else Just (xs !! n)
+
 -- Binary export: UDTT preterm (semantics) of a selected tab's node
 getExportSemR :: Handler TypedContent
 getExportSemR = do
   mpr <- liftIO $ readIORef currentParseResultRef
   case mpr of
     Nothing -> sendResponse (TypedContent "text/plain" (toContent ("ParseResult is not set" :: TS.Text)))
-    Just pr -> do
-      nodes <- liftIO $ L.parseSentence' pr
+    Just _ -> do
+      nodes <- liftIO $ map ptNode . either (const []) id <$> waitParsedTrees
       mTab <- lookupGetParam "tab"
       let parseInt :: TS.Text -> Maybe Int
           parseInt = readMaybe . TS.unpack

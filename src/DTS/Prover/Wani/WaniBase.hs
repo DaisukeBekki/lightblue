@@ -78,7 +78,7 @@ data ProofMode = Plain | WithDNE | WithEFQ deriving (Show,Eq)
 data Status = Status 
   {failedlst :: [(A.Context,ATerm,AType)], -- ^ Once wani failed to @typecheck@, wani add the tuple to this list
    deduceNgLst :: [(A.Context,AType)], -- ^ Once wani failed to @deduce@, wani add the pair to this list
-   usedDisJoint :: [ATerm],
+   usedDisJoint :: [(A.Context,ATerm)], -- ^ (context, term) of the disjunction already split by DisjE
    usedMaxDepth ::Depth, 
    allProof :: Bool -- | 'False': Stop searching remaining subgoalsets once a valid proof is found. / 'True': Search all subgoalsets and aggregate all proofs. Set to 'True' at the top level to support anaphora resolution (#134). Delegation to child subgoals is controlled via 'AllProofPolicy' (#293). subgoals with terms use 'OneProof' (#301).
   }deriving (Show,Eq)

@@ -86,7 +86,8 @@ library:
   - Parser.Language.Japanese.Lexicon
   - Parser.Language.Japanese.MyLexicon
   - Parser.Language.Japanese.Templates
-  - Parser.Language.Japanese.Juman.CallJuman
+  - Parser.Language.Japanese.Juman.CompoundNouns
+  - Parser.Language.Japanese.Juman.Resident
   - Parser.Language.Japanese.Juman.Config
   - Parser.Language.Japanese.Juman.ParseJumanDic
   - Parser.Language.Japanese.Juman.ParseCaseFrame
@@ -144,5 +145,10 @@ tests:
   typeCheck:
     source-dirs:  test/DTS
     main:         testTypeChecker.hs
+    ghc-options:  [-threaded, -rtsopts, -with-rtsopts=-N]
+    dependencies: lightblue
+  waniSigmaForward:
+    source-dirs:  test/Wani
+    main:         testSigmaForward.hs
     ghc-options:  [-threaded, -rtsopts, -with-rtsopts=-N]
     dependencies: lightblue

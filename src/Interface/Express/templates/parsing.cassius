@@ -145,6 +145,7 @@
   margin-right: 5px;
 .tab-content
   width: 100%;
+  box-sizing: border-box;
   height: 0;
   overflow: hidden;
   opacity: 0;
@@ -244,6 +245,22 @@
   padding-bottom: 50px;
 .tab-tcd
   padding-bottom: 50px;
+
+/* Proof search queries for anaphora/presupposition resolution (parsing view) */
+.tab-psq
+  padding-bottom: 50px;
+.tab-psq-item
+  text-align: left;
+  margin: 0 auto 12px auto;
+  max-width: 1200px;
+.tab-psq-body
+  padding: 12px 16px;
+  overflow-x: auto;
+.tab-psq-empty
+  color: #666;
+  font-size: 1rem;
+.ps-badge-anaphora
+  background: #6a1b9a
 
 /* TC holders / selection badges */
 .tc-holder
@@ -363,3 +380,17 @@
 .export-menu-item:hover
   background: #f2f6fb;
 
+/* Top horizontal scrollbars (set up by express.julius: setupTopScrollbars) */
+.hscroll-top
+  overflow-x: auto;
+  overflow-y: hidden;
+  height: 16px;
+  margin-bottom: 6px;
+.hscroll-top-inner
+  height: 1px;
+.hide-x-scrollbar
+  overflow-x: auto;
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+.hide-x-scrollbar::-webkit-scrollbar
+  display: none;
