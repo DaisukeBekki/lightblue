@@ -144,9 +144,6 @@ fromNLTKtoCCG (NLTKword w p lm) = case p of
     pronoun
       | lw `elem` ["he","she","i","we","they"] = lx "PRP" subjNP pronSR
       | lw `elem` ["him","me","us","them","himself","herself","itself","themselves","myself","ourselves","yourself"] = lx "PRP" objNP pronSR
-      | lw == "it" = lx "PRP" subjNP pronSR ++ lx "PRP" objNP pronSR
-                     -- expletive "it" (as in "it is a holiday"), below the anaphoric one
-                     ++ [lexicalitem w "PRP" 99 subjNP (properNameSR "it")]
       | otherwise = lx "PRP" subjNP pronSR ++ lx "PRP" objNP pronSR  -- you, her
     pronSR = (Lam (App (Var 0) (pronTerm lw)), pronSig lw)
     pronTerm :: T.Text -> UDTT.Preterm
@@ -245,9 +242,16 @@ complexWords = concat [
   mylex ["walk in","walks in","walked in"] "comp" vp (predSR 1 "walk_in"),
   mylex ["come in","comes in","came in"] "comp" vp (predSR 1 "come_in"),
   mylex ["sit down","sits down","sat down"] "comp" vp (predSR 1 "sit_down"),
-  mylex ["assistant professor","assistant professors"] "comp" N (commonNounWithAxioms "assistant_professor")
+  mylex ["assistant professor","assistant professors"] "comp" N (commonNounWithAxioms "assistant_professor"),
+  -- expletive "it" (as in "it is a holiday"), limited to "it is a N" until features
+  -- can tell it from the anaphoric one: \n.\c.n(it)(c), where "it" is a constant
+  mylex [T.unwords [i,b,d] | i <- ["it","It"], b <- ["is","was"], d <- ["a","an"]] "comp" (S [] `SL` N) itIsSR,
+  mylex [T.unwords [i,b,neg,d] | i <- ["it","It"], b <- ["is","was"], neg <- ["not","n't"], d <- ["a","an"]] "comp" (S [] `SL` N) itIsNotSR
   ]
   where vp = S [] `BS` NP []
+        itIs = App (App (Var 1) (Con "it")) (Var 0)
+        itIsSR = (Lam (Lam itIs), [("it", DTT.Entity)])
+        itIsNotSR = (Lam (Lam (Pi itIs Bot)), [("it", DTT.Entity)])
 
 -- | @AI-generated
 --
