@@ -910,6 +910,9 @@ getParsingR = do
           dsp <- liftIO $ readIORef currentDisplaySettingRef
           let catChecked = not (WE.showCat dsp)
           let semChecked = not (WE.showSem dsp)
+          -- Lexical Items are hidden at first (checked = hidden); with --lexicalPos none
+          -- the section is not output, so the lex button is not shown either
+          let lexShown = WE.lexicalItemsPosition dsp /= WE.LexNone
 
           defaultLayout $ do
             [whamlet|
@@ -923,10 +926,14 @@ getParsingR = do
                       <select id="span-results"></select>
                       <span id="span-status"></span>
                     <div class="toggle-group">
+                      $if lexShown
+                        <label for="lex-toggle" id="lexbtn" class="toggle">lex
                       <label for="cat-toggle" id="catbtn" class="toggle">cat
                       <label for="sem-toggle" id="sembtn" class="toggle">sem
                       <a href=@{ShutdownR} class="btn-shutdown">終了
 
+                $if lexShown
+                  <input type="checkbox" id="lex-toggle" checked/>
                 <input type="checkbox" id="cat-toggle" :catChecked:checked/>
                 <input type="checkbox" id="sem-toggle" :semChecked:checked/>
 

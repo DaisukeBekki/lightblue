@@ -47,6 +47,8 @@ function initToggleButtons() {
   const sem = document.getElementById('sem-toggle');
   const catBtn = document.getElementById('catbtn');
   const semBtn = document.getElementById('sembtn');
+  const lex = document.getElementById('lex-toggle');
+  const lexBtn = document.getElementById('lexbtn');
   const root = document.getElementById('parsing-view');
   const dbg = document.getElementById('toggle-debug');
   function applyVisibility() {
@@ -79,6 +81,16 @@ function initToggleButtons() {
         if (root) root.classList.remove('hidden-sem');
       }
     }
+    // Lexical Items: the section is hidden by the class hidden-lex (CSS)
+    if (lex && lexBtn) {
+      if (lex.checked) {
+        lexBtn.classList.remove('active');
+        if (root) root.classList.add('hidden-lex');
+      } else {
+        lexBtn.classList.add('active');
+        if (root) root.classList.remove('hidden-lex');
+      }
+    }
     applyVisibility();
     // debug info
     const catHidden = !!(root && root.classList.contains('hidden-cat'));
@@ -92,6 +104,7 @@ function initToggleButtons() {
   }
   if (cat) cat.addEventListener('change', sync);
   if (sem) sem.addEventListener('change', sync);
+  if (lex) lex.addEventListener('change', sync);
   sync();
 }
 
