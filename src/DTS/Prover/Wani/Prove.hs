@@ -108,7 +108,7 @@ waniSetting QT.ProofSearchSetting{..} =
                         Just t -> t
                         Nothing -> 100000,
         WB.debug = 1,
-        WB.sStatus = WB.statusDef{WB.allProof=True},
+        WB.sStatus = WB.statusDef{WB.allProof=allProof},
         WB.oracle = oracle,
         WB.oracleThreshold=0.5,
         WB.enableNegativeOracle=enableNegativeOracle,

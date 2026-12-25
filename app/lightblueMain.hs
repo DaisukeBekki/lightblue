@@ -341,6 +341,8 @@ lightblueMain (Options lang commands style proverName filepath beamW nParse nTyp
       , Express.leafVertical         = leafVertical
       , Express.lexicalItemsPosition = fromMaybe (Express.lexicalItemsPosition Express.defaultDisplaySetting) mLexPos
       }
+    -- | All proofs are needed for anaphora resolution, but an inference with --nproof 1 needs only one
+    inferenceSetting proofSearchSetting = proofSearchSetting { QT.allProof = nProof /= 1 }
     -- |
     -- | Parse command
     -- |
@@ -349,13 +351,15 @@ lightblueMain (Options lang commands style proverName filepath beamW nParse nTyp
                 then Just <$> Oracle.oracleBuilder mOracleEmbedding
                 else return Nothing
       let handle = S.stdout
-          prover = NLI.getProver proverName $ QT.defaultProofSearchSetting {
+          proofSearchSetting = QT.defaultProofSearchSetting {
             QT.maxDepth = (Just maxDepth),
             QT.maxTime = (Just maxTime),
             QT.oracle = maybeOracle,
             QT.enableNegativeOracle = enableNegativeOracle
             }
-          parseResult = NLI.parseWithTypeCheck parseSetting prover [("dummy",DTT.Entity)] [] $ T.lines contents
+          prover = NLI.getProver proverName proofSearchSetting
+          inferenceProver = NLI.getProver proverName $ inferenceSetting proofSearchSetting
+          parseResult = NLI.parseWithTypeCheck parseSetting prover inferenceProver [("dummy",DTT.Entity)] [] $ T.lines contents
           posTagOnly = case output of 
                          I.TREE -> False
                          I.POSTAG -> True
@@ -382,12 +386,14 @@ lightblueMain (Options lang commands style proverName filepath beamW nParse nTyp
             | nSample < 0 = parsedJSeM'
             | otherwise = take nSample parsedJSeM'
           handle = S.stdout
-          prover = NLI.getProver proverName $ QT.defaultProofSearchSetting {
+          proofSearchSetting = QT.defaultProofSearchSetting {
             QT.maxDepth = Just maxDepth, 
             QT.maxTime = Just maxTime,
             QT.oracle = maybeOracle,
             QT.enableNegativeOracle = enableNegativeOracle
             }
+          prover = NLI.getProver proverName proofSearchSetting
+          inferenceProver = NLI.getProver proverName $ inferenceSetting proofSearchSetting
       case style of
         I.EXPRESS -> do
           case parsedJSeM'' of
@@ -396,7 +402,7 @@ lightblueMain (Options lang commands style proverName filepath beamW nParse nTyp
             (j:_) -> do
               let sentences = postpend (map T.fromStrict $ J.premises j) (T.fromStrict $ J.hypothesis j)
               -- Express を起動
-              Express.showExpressInference displaySetting mExpressBrowser parseSetting prover [("dummy",DTT.Entity)] [] sentences
+              Express.showExpressInference displaySetting mExpressBrowser parseSetting prover inferenceProver [("dummy",DTT.Entity)] [] sentences
         _ -> do
           S.hPutStrLn handle $ I.headerOf style
           pairs <- forM parsedJSeM'' $ \j -> do
@@ -407,7 +413,7 @@ lightblueMain (Options lang commands style proverName filepath beamW nParse nTyp
             StrictT.putStrLn $ J.hypothesis j
             S.putStr "\n"
             let sentences = postpend (map T.fromStrict $ J.premises j) (T.fromStrict $ J.hypothesis j)
-                parseResult = NLI.parseWithTypeCheck parseSetting prover [("dummy",DTT.Entity)] [] sentences
+                parseResult = NLI.parseWithTypeCheck parseSetting prover inferenceProver [("dummy",DTT.Entity)] [] sentences
             inferenceLabels <- PPR.printParseResult handle style 1 noTypeCheck False title parseResult
             let groundTruth = J.jsemLabel2YesNo $ J.answer j
                 -- The labels are listed per reading (a choice of parse trees and type check diagrams).

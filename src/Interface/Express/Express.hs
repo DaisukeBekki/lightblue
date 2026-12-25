@@ -146,6 +146,10 @@ currentDiscourseNodesRef = unsafePerformIO $ newIORef Nothing
 currentProverRef :: IORef (Maybe QT.Prover)
 currentProverRef = unsafePerformIO $ newIORef Nothing
 
+{-# NOINLINE currentInferenceProverRef #-}
+currentInferenceProverRef :: IORef (Maybe QT.Prover)
+currentInferenceProverRef = unsafePerformIO $ newIORef Nothing
+
 {-# NOINLINE currentBaseSignatureRef #-}
 currentBaseSignatureRef :: IORef DTT.Signature
 currentBaseSignatureRef = unsafePerformIO $ newIORef []
@@ -483,16 +487,17 @@ serveExpress mBrowser startPath = do
       hPutStrLn stderr $ "Failed to open browser: " ++ show (e :: IOException)
   warp port App
 
--- | Express for an inference: the display setting, the browser, the ParseSetting and the prover
--- | are given by the caller (lightblueMain)
-showExpressInference :: WE.DisplaySetting -> Maybe Browser -> CP.ParseSetting -> QT.Prover -> DTT.Signature -> DTT.Context -> [T.Text] -> IO ()
-showExpressInference dsp mBrowser ps _prover _signtr _contxt sentences = do
+-- | Express for an inference: the display setting, the browser, the ParseSetting and the provers
+-- | (for type checking and for the inference) are given by the caller (lightblueMain)
+showExpressInference :: WE.DisplaySetting -> Maybe Browser -> CP.ParseSetting -> QT.Prover -> QT.Prover -> DTT.Signature -> DTT.Context -> [T.Text] -> IO ()
+showExpressInference dsp mBrowser ps _prover _inferenceProver _signtr _contxt sentences = do
   tid <- myThreadId
   atomicWriteIORef mainThreadIdRef (Just tid)
   setDisplaySetting dsp
 
   -- TypeCheck 設定を保持
   atomicWriteIORef currentProverRef (Just _prover)
+  atomicWriteIORef currentInferenceProverRef (Just _inferenceProver)
   setParseSetting ps
   atomicWriteIORef currentBaseSignatureRef _signtr
   atomicWriteIORef currentBaseContextRef _contxt
@@ -549,14 +554,15 @@ showExpressInference dsp mBrowser ps _prover _signtr _contxt sentences = do
                   if all snDone disc
                     then do
                       mProver <- readIORef currentProverRef
+                      mInferenceProver <- readIORef currentInferenceProverRef
                       baseSig <- readIORef currentBaseSignatureRef
                       baseCtx <- readIORef currentBaseContextRef
                       nProof  <- readIORef currentNProofRef
                       nType   <- readIORef currentNTypeCheckRef
                       verbose <- readIORef currentVerboseRef
-                      case mProver of
+                      case (,) <$> mProver <*> mInferenceProver of
                         Nothing -> return ()
-                        Just prover -> do
+                        Just (prover, inferenceProver) -> do
                           -- 各文の top-1 ノードを選択（score 降順）
                           let pickBest sp =
                                 case reverse (snNodes sp) of
@@ -614,7 +620,7 @@ showExpressInference dsp mBrowser ps _prover _signtr _contxt sentences = do
                                                       ce' = ce { cachePos = cachePos ce ++ [d] }
                                                   in (M.insert keyPos ce' m0, ()))
                                                 loop restL
-                                      loop (LT.take nProof (prover psqPos))
+                                      loop (LT.take nProof (inferenceProver psqPos))
                                     return ()
                                   mn <- readIORef proofCacheRef
                                   when (M.notMember keyNeg mn) $ do
@@ -636,7 +642,7 @@ showExpressInference dsp mBrowser ps _prover _signtr _contxt sentences = do
                                                       ce' = ce { cacheNeg = cacheNeg ce ++ [d] }
                                                   in (M.insert keyNeg ce' m0, ()))
                                                 loop restL
-                                      loop (LT.take nProof (prover psqNeg))
+                                      loop (LT.take nProof (inferenceProver psqNeg))
                                     return ()
                     else threadDelay 300000 >> waitLoop
         waitLoop
@@ -652,15 +658,16 @@ showExpressInference dsp mBrowser ps _prover _signtr _contxt sentences = do
             Just disc -> if all snDone disc then return () else threadDelay 300000 >> waitAllParsed
     waitAllParsed
     mProver <- readIORef currentProverRef
+    mInferenceProver <- readIORef currentInferenceProverRef
     baseSig <- readIORef currentBaseSignatureRef
     baseCtx <- readIORef currentBaseContextRef
     nProof  <- readIORef currentNProofRef
     nType   <- readIORef currentNTypeCheckRef
     verbose <- readIORef currentVerboseRef
     kTop <- readIORef currentPrewarmTopKRef
-    case mProver of
+    case (,) <$> mProver <*> mInferenceProver of
       Nothing -> return ()
-      Just prover -> do
+      Just (prover, inferenceProver) -> do
         Just disc <- readIORef currentDiscourseNodesRef
         -- 各文で score 降順に top-k を選択
         let topNodesPerSentence :: [[CCG.Node]]
@@ -673,8 +680,8 @@ showExpressInference dsp mBrowser ps _prover _signtr _contxt sentences = do
                       rest = case ctxAcc of { (_:xs) -> xs; [] -> [] }
                       psqPos = DTT.ProofSearchQuery sigAcc rest typ
                       psqNeg = DTT.ProofSearchQuery sigAcc rest (DTT.Pi typ DTT.Bot)
-                  ensureCached psqPos nProof prover
-                  ensureCached psqNeg nProof prover
+                  ensureCached psqPos nProof inferenceProver
+                  ensureCached psqNeg nProof inferenceProver
                 else do
                   let nodesHere = topNodesPerSentence !! idx
                   mapM_ (\n -> do
@@ -1424,7 +1431,7 @@ getProofStartR :: Handler Value
 getProofStartR = do
   mk <- lookupGetParam "kind"
   nProof <- liftIO $ readIORef currentNProofRef
-  mProver <- liftIO $ readIORef currentProverRef
+  mProver <- liftIO $ readIORef currentInferenceProverRef
   case (mk, mProver) of
     (Just "pos", Just prover) -> do
       mpsq <- liftIO $ readIORef currentPSQPosRef

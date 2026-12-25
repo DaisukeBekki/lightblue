@@ -116,10 +116,11 @@ type DiagramSelector = UDTT.TypeCheckQuery -> IO (Maybe QT.DTTProofDiagram)
 -- | If noInference = True, it does not execute inference.
 -- | The specification of this function reflects a view about what are entailments between texts,          
 -- | that is an interface problem between natural language semantics and logic
-parseWithTypeCheck :: CP.ParseSetting -> QT.Prover -> DTT.Signature -> DTT.Context -> [T.Text] -> ParseResult
-parseWithTypeCheck ps prover signtr contxt txts =
+-- | The first prover is for type checking (anaphora resolution), the second for the inference.
+parseWithTypeCheck :: CP.ParseSetting -> QT.Prover -> QT.Prover -> DTT.Signature -> DTT.Context -> [T.Text] -> ParseResult
+parseWithTypeCheck ps prover inferenceProver signtr contxt txts =
   let nodes = sequentialParsing ps txts
-  in sequentialTypeCheck ps prover signtr contxt nodes
+  in sequentialTypeCheck ps prover inferenceProver signtr contxt nodes
   
 type Discourse = [(T.Text, ListT IO CCG.Node)]
 
@@ -132,17 +133,17 @@ sequentialParsing ps txts =
     -- |        =join=>           ListT IO CCG.Node
     -- |        =takeNbest Int => ListT IO CCG.Node
 
-sequentialTypeCheck :: CP.ParseSetting -> QT.Prover -> DTT.Signature -> DTT.Context -> Discourse -> ParseResult
-sequentialTypeCheck _ _ _ [] [] = NoSentence     -- ^ Context is empty and no sentece is given 
-sequentialTypeCheck ps prover signtr (typ:contxt) [] = -- ^ Context is given and no more sentence (= All parse done)
+sequentialTypeCheck :: CP.ParseSetting -> QT.Prover -> QT.Prover -> DTT.Signature -> DTT.Context -> Discourse -> ParseResult
+sequentialTypeCheck _ _ _ _ [] [] = NoSentence     -- ^ Context is empty and no sentece is given 
+sequentialTypeCheck ps _ inferenceProver signtr (typ:contxt) [] = -- ^ Context is given and no more sentence (= All parse done)
   if CP.noInference ps
     then NoSentence
     else let psqPos = DTT.ProofSearchQuery signtr contxt $ typ 
-             resultPos = takeNbest (CP.nProof ps) $ prover psqPos
+             resultPos = takeNbest (CP.nProof ps) $ inferenceProver psqPos
              psqNeg = DTT.ProofSearchQuery signtr contxt $ DTT.Pi typ DTT.Bot
-             resultNeg = takeNbest (CP.nProof ps) $ prover psqNeg
+             resultNeg = takeNbest (CP.nProof ps) $ inferenceProver psqNeg
          in InferenceResults (QueryAndDiagrams psqPos resultPos) (QueryAndDiagrams psqNeg resultNeg)
-sequentialTypeCheck ps prover signtr contxt ((text,nodes):rests) = 
+sequentialTypeCheck ps prover inferenceProver signtr contxt ((text,nodes):rests) = 
   SentenceAndParseTrees text $ 
     parallelM nodes $ \node -> 
          let signtr' = L.nub $ (CCG.sig node) ++ signtr
@@ -159,7 +160,7 @@ sequentialTypeCheck ps prover signtr contxt ((text,nodes):rests) =
                     return tiDiagram
               in parallelM tcDiagrams $ \tcDiagram -> 
                    let contxt' = (DTT.trm $ Tree.node tcDiagram):contxt
-                   in (tcDiagram, sequentialTypeCheck ps prover signtr' contxt' rests)
+                   in (tcDiagram, sequentialTypeCheck ps prover inferenceProver signtr' contxt' rests)
 
 -- | Take n element from the top of the list.
 -- | If n < 0, it returns all the elements.
