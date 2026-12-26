@@ -237,13 +237,15 @@ fromNLTKtoCCG (NLTKword w p lm) = case p of
                     ++ (if l `elem` attitudeVerbs then lx p (vp `SL` s) (clausalSR l) else [])
                     ++ (if l `elem` subjectControlVerbs then lx p (vp `SL` vp) (subjectControlSR l) else [])
                     ++ (if l `elem` objectControlVerbs then lx p ((vp `SL` vp) `SL` np) (objectControlSR l) else [])
+                    ++ (if l `elem` raisingToObjectVerbs then lx p ((vp `SL` vp) `SL` np) (raisingToObjectSR l) else [])
     basicVerb = lx p vp (predSR 1 l) ++ lx p (vp `SL` np) (transitiveSR l)
                 ++ (if p == "VBN" then lx p vp (passiveSR l) else [])
     -- passive participle: \x.\c.(e:entity)×(y:entity)×op(y,x,e)×ce
     passiveSR op = ((Lam (Lam (Sigma Entity (Sigma Entity (Sigma (App (App (App (Con op) (Var 0)) (Var 3)) (Var 1)) (App (Var 3) (Var 2))))))), [(op, DTT.Pi DTT.Entity (DTT.Pi DTT.Entity (DTT.Pi DTT.Entity DTT.Type)))])
     attitudeVerbs = ["believe","think","claim","say","know","consider","doubt","expect","hope","tell","suppose"]
     subjectControlVerbs = ["try","want","hope","decide","promise","expect","refuse","plan","stop","begin","start","like"]
-    objectControlVerbs = ["persuade","want","expect","believe","consider","ask","tell","promise","force","allow"]
+    objectControlVerbs = ["persuade","ask","tell","promise","force","allow"]
+    raisingToObjectVerbs = ["believe","consider","expect","want"]
     -- \y.\x.\c.(e:entity)×op(x,y,e)×ce
     transitiveSR op = ((Lam (Lam (Lam (Sigma Entity (Sigma (App (App (App (Con op) (Var 2)) (Var 3)) (Var 0)) (App (Var 2) (Var 1))))))), [(op, DTT.Pi DTT.Entity (DTT.Pi DTT.Entity (DTT.Pi DTT.Entity DTT.Type)))])
     -- \p.\x.\c.(e:entity)×op(x,p⊤,e)×ce
@@ -252,6 +254,8 @@ fromNLTKtoCCG (NLTKword w p lm) = case p of
     subjectControlSR op = ((Lam (Lam (Lam (Sigma Entity (Sigma (App (App (App (Con op) (Var 2)) (App (App (Var 3) (Var 2)) terminator)) (Var 0)) (App (Var 2) (Var 1))))))), [(op, DTT.Pi DTT.Entity (DTT.Pi DTT.Type (DTT.Pi DTT.Entity DTT.Type)))])
     -- \y.\p.\x.\c.(e:entity)×op(x,y,p(controller)⊤,e)×ce, where the controller is x for "promise" and y otherwise
     objectControlSR op = ((Lam (Lam (Lam (Lam (Sigma Entity (Sigma (App (App (App (App (Con op) (Var 2)) (Var 4)) (App (App (Var 3) (Var (if l == "promise" then 2 else 4))) terminator)) (Var 0)) (App (Var 2) (Var 1)))))))), [(op, DTT.Pi DTT.Entity (DTT.Pi DTT.Entity (DTT.Pi DTT.Type (DTT.Pi DTT.Entity DTT.Type))))])
+    -- \y.\p.\x.\c.(e:entity)×op(x,py⊤,e)×ce, where y is not an argument of op ("John believes him to be honest")
+    raisingToObjectSR op = ((Lam (Lam (Lam (Lam (Sigma Entity (Sigma (App (App (App (Con op) (Var 2)) (App (App (Var 3) (Var 4)) terminator)) (Var 0)) (App (Var 2) (Var 1)))))))), [(op, DTT.Pi DTT.Entity (DTT.Pi DTT.Type (DTT.Pi DTT.Entity DTT.Type)))])
     -- \y.\x.\c.(u:x=y)×cu
     copulaSR = ((Lam (Lam (Lam (Sigma (Eq Entity (Var 1) (Var 2)) (App (Var 1) (Var 0)))))), [])
 
