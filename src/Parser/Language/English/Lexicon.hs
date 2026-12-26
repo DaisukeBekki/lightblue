@@ -89,7 +89,11 @@ terminator = UDTT.Ann (UDTT.Lam UDTT.Top) (DTT.Pi DTT.Entity DTT.Type)
 -- Lexical items for an NLTK (Penn Treebank) word, part-of-speech tag and lemma.
 -- Categories carry no syntactic features (stage 1 of the English grammar).
 -- Noun phrases are type-raised, @T/(T\\NP)@ for subjects and @T\\(T/NP)@ for objects,
--- and predicate names are lemmas.
+-- and predicate names are lemmas with a suffix for the part of speech and the arguments,
+-- so that a name has only one type in a signature: @/n@ (common nouns), @/i@ and @/t@ (intransitive
+-- and transitive verbs), @/s@ (verbs with a clause or an infinitive), @/os@ (with an object and an
+-- infinitive), @/a@ (adjectives), @/num@ (numerals), @/adv@ (adverbs), @/p@ (prepositions) and
+-- @/q@ (quantifiers). Proper names, and the predicates in background axioms such as @female@, have none.
 fromNLTKtoCCG :: NLTKword -> [Node]
 fromNLTKtoCCG (NLTKword w p lm) = case p of
   _ | lw `elem` ["n't","not"] && p == "RB" -> lx "RB" (vp `SL` vp) negOperator2
@@ -102,18 +106,18 @@ fromNLTKtoCCG (NLTKword w p lm) = case p of
   "PDT"  -> determiner
   "NN"   -> lx "NN" N (commonNounWithAxioms l) ++ bareNoun 96 ++ (if l /= lw then mistaggedVerb else [])  -- "walks" as NN
   "NNS"  -> lx "NNS" N (commonNounWithAxioms l) ++ bareNoun 97 ++ mistaggedVerb
-  "RP"   -> [lexicalitem w "RP" 99 (vp `BS` vp) (adverbSR l)]  -- below the phrasal verbs in complexWords
+  "RP"   -> [lexicalitem w "RP" 99 (vp `BS` vp) (adverbSR (l./"adv"))]  -- below the phrasal verbs in complexWords
   "JJ"   -> adjectiveEntries
   "JJR"  -> adjectiveEntries
   "JJS"  -> adjectiveEntries
-  "CD"   -> lx "CD" (N `SL` N) (attributiveSR l) ++ bareModifier
+  "CD"   -> lx "CD" (N `SL` N) (attributiveSR (l./"num")) ++ bareModifier (l./"num")
   "MD"   -> lx "MD" (vp `SL` vp) (sid,[])
   "TO"   -> lx "TO" (vp `SL` vp) (sid,[]) ++ preposition
   "IN"   -> case lw of
               "if"   -> lx "IN" ((s `SL` s) `SL` s) conditionalSR
               "that" -> lx "IN" (s `SL` s) (sid,[])
               _      -> preposition
-  "RB"   -> [lexicalitem w "RB" 99 (vp `BS` vp) (adverbSR l)]  -- below the phrasal verbs ("sat down" with down/RB)
+  "RB"   -> [lexicalitem w "RB" 99 (vp `BS` vp) (adverbSR (l./"adv"))]  -- below the phrasal verbs ("sat down" with down/RB)
   "WP"   -> relativePronoun
   "WDT"  -> relativePronoun ++ (if lw == "that" then lx "WDT" (s `SL` s) (sid,[]) else [])
   "CC"   -> case lw of
@@ -130,6 +134,7 @@ fromNLTKtoCCG (NLTKword w p lm) = case p of
           Just x | not (T.null x) -> T.toLower x
           _ -> lw
     lx src cat' sr = mylex [w] src cat' sr
+    name ./ suffix = T.concat [name, "/", suffix]
     -- categories
     s = S []
     np = NP []
@@ -151,8 +156,8 @@ fromNLTKtoCCG (NLTKword w p lm) = case p of
     -- They are scored below the ordinary entries, so that they are used only when needed.
     bareNoun sc = scored sc $ nounPhrase bareNounSR
     bareNounSR = let (n, sg) = commonNounWithAxioms l in (betaReduce $ App (fst existentialSR) n, sg)
-    bareModifier = scored 98 $ dets bareModifierSR
-    bareModifierSR = let (m, sg) = attributiveSR l in (Lam (betaReduce $ App (fst existentialSR) (App m (Var 0))), sg)
+    bareModifier op = scored 98 $ dets (bareModifierSR op)
+    bareModifierSR op = let (m, sg) = attributiveSR op in (Lam (betaReduce $ App (fst existentialSR) (App m (Var 0))), sg)
     -- third person singular verbs that NLTK mistakes for nouns ("Mary loves/NNS", "a farmer walks/NN")
     mistaggedVerb
       | T.isSuffixOf "s" lw && not (T.isSuffixOf "ss" lw) = scored 99 $ fromNLTKtoCCG (NLTKword w "VBZ" (Just verbLemma))
@@ -196,7 +201,7 @@ fromNLTKtoCCG (NLTKword w p lm) = case p of
       | lw `elem` ["every","each","all","any"] = dets universalSR
       | lw == "no" = dets negativeSR
       | lw `elem` ["the","this","that","these","those"] = dets definiteSR
-      | lw `elem` ["few","many","most"] = dets (generalizedQuantifierSR l)
+      | lw `elem` ["few","many","most"] = dets (generalizedQuantifierSR (l./"q"))
       | otherwise = dets existentialSR
     -- \n.\p.\v.(u:(x:entity)×nx⊤)×p(π1u)v
     existentialSR = ((Lam (Lam (Lamvec (Sigma (Sigma Entity (App (App (Var 3) (Var 0)) terminator)) (Appvec 1 (App (Var 2) (Proj Fst (Var 0)))))))), [])
@@ -210,14 +215,14 @@ fromNLTKtoCCG (NLTKword w p lm) = case p of
     definiteSR = ((Lam (Lam (Lamvec (Appvec 0 (App (Var 1) (Proj Fst (Asp (Sigma Entity (App (App (Var 3) (Var 0)) terminator))))))))), [])
     -- adjectives
     adjectiveEntries
-      | lw `elem` ["few","many","most"] = dets (generalizedQuantifierSR l)
-      | otherwise = lx p vp (predSR 1 l) ++ lx p (N `SL` N) (attributiveSR l) ++ bareModifier
+      | lw `elem` ["few","many","most"] = dets (generalizedQuantifierSR (l./"q"))
+      | otherwise = lx p vp (predSR 1 (l./"a")) ++ lx p (N `SL` N) (attributiveSR (l./"a")) ++ bareModifier (l./"a")
     -- \n.\x.\c.(nxc)×((s:entity)×op(x,s))
     attributiveSR op = ((Lam (Lam (Lam (Sigma (App (App (Var 2) (Var 1)) (Var 0)) (Sigma Entity (App (App (Con op) (Var 3)) (Var 0))))))), [(op, DTT.Pi DTT.Entity (DTT.Pi DTT.Entity DTT.Type))])
     -- \p.\x.\c.px(\e.op(e)×ce)
     adverbSR op = ((Lam (Lam (Lam (App (App (Var 2) (Var 1)) (Lam (Sigma (App (Con op) (Var 0)) (App (Var 2) (Var 1)))))))), [(op, DTT.Pi DTT.Entity DTT.Type)])
     -- prepositions: (S\NP)\(S\NP)/NP and N\N/NP
-    preposition = lx p ((vp `BS` vp) `SL` np) (vpPrepSR l) ++ lx p ((N `BS` N) `SL` np) (nPrepSR l)
+    preposition = lx p ((vp `BS` vp) `SL` np) (vpPrepSR (l./"p")) ++ lx p ((N `BS` N) `SL` np) (nPrepSR (l./"p"))
     -- \y.\p.\x.\c.px(\e.op(e,y)×ce)
     vpPrepSR op = ((Lam (Lam (Lam (Lam (App (App (Var 2) (Var 1)) (Lam (Sigma (App (App (Con op) (Var 0)) (Var 4)) (App (Var 2) (Var 1))))))))), [(op, DTT.Pi DTT.Entity (DTT.Pi DTT.Entity DTT.Type))])
     -- \y.\n.\x.\c.(nxc)×op(x,y)
@@ -232,14 +237,14 @@ fromNLTKtoCCG (NLTKword w p lm) = case p of
     verbEntries
       | l == "be" = lx p (vp `SL` np) copulaSR ++ lx p (vp `SL` vp) (sid,[])
       | l `elem` ["do","have"] = lx p (vp `SL` vp) (sid,[]) ++ basicVerb
-      | l == "wan" || lw == "wanna" = lx p (vp `SL` vp) (subjectControlSR "want")
+      | l == "wan" || lw == "wanna" = lx p (vp `SL` vp) (subjectControlSR "want/s")
       | otherwise = basicVerb
-                    ++ (if l `elem` attitudeVerbs then lx p (vp `SL` s) (clausalSR l) else [])
-                    ++ (if l `elem` subjectControlVerbs then lx p (vp `SL` vp) (subjectControlSR l) else [])
-                    ++ (if l `elem` objectControlVerbs then lx p ((vp `SL` vp) `SL` np) (objectControlSR l) else [])
-                    ++ (if l `elem` raisingToObjectVerbs then lx p ((vp `SL` vp) `SL` np) (raisingToObjectSR l) else [])
-    basicVerb = lx p vp (predSR 1 l) ++ lx p (vp `SL` np) (transitiveSR l)
-                ++ (if p == "VBN" then lx p vp (passiveSR l) else [])
+                    ++ (if l `elem` attitudeVerbs then lx p (vp `SL` s) (clausalSR (l./"s")) else [])
+                    ++ (if l `elem` subjectControlVerbs then lx p (vp `SL` vp) (subjectControlSR (l./"s")) else [])
+                    ++ (if l `elem` objectControlVerbs then lx p ((vp `SL` vp) `SL` np) (objectControlSR (l./"os")) else [])
+                    ++ (if l `elem` raisingToObjectVerbs then lx p ((vp `SL` vp) `SL` np) (raisingToObjectSR (l./"s")) else [])
+    basicVerb = lx p vp (predSR 1 (l./"i")) ++ lx p (vp `SL` np) (transitiveSR (l./"t"))
+                ++ (if p == "VBN" then lx p vp (passiveSR (l./"t")) else [])
     -- passive participle: \x.\c.(e:entity)×(y:entity)×op(y,x,e)×ce
     passiveSR op = ((Lam (Lam (Sigma Entity (Sigma Entity (Sigma (App (App (App (Con op) (Var 0)) (Var 3)) (Var 1)) (App (Var 3) (Var 2))))))), [(op, DTT.Pi DTT.Entity (DTT.Pi DTT.Entity (DTT.Pi DTT.Entity DTT.Type)))])
     attitudeVerbs = ["believe","think","claim","say","know","consider","doubt","expect","hope","tell","suppose"]
@@ -265,9 +270,9 @@ fromNLTKtoCCG (NLTKword w p lm) = case p of
 -- put together, such as phrasal verbs and compound nouns.
 complexWords :: [Node]
 complexWords = concat [
-  mylex ["walk in","walks in","walked in"] "comp" vp (predSR 1 "walk_in"),
-  mylex ["come in","comes in","came in"] "comp" vp (predSR 1 "come_in"),
-  mylex ["sit down","sits down","sat down"] "comp" vp (predSR 1 "sit_down"),
+  mylex ["walk in","walks in","walked in"] "comp" vp (predSR 1 "walk_in/i"),
+  mylex ["come in","comes in","came in"] "comp" vp (predSR 1 "come_in/i"),
+  mylex ["sit down","sits down","sat down"] "comp" vp (predSR 1 "sit_down/i"),
   mylex ["assistant professor","assistant professors"] "comp" N (commonNounWithAxioms "assistant_professor"),
   -- expletive "it" (as in "it is a holiday"), limited to "it is a N" until features
   -- can tell it from the anaphoric one: \n.\c.n(it)(c), where "it" is a constant
@@ -284,15 +289,15 @@ complexWords = concat [
 -- The semantic representation of a common noun, whose signature also carries
 -- the background axioms about the noun (see `backgroundAxioms`).
 commonNounWithAxioms :: T.Text -> (UDTTpreterm, Signature)
-commonNounWithAxioms n = let (sr, sg) = commonNounSR n in (sr, sg ++ backgroundAxioms n)
+commonNounWithAxioms n = let (sr, sg) = commonNounSR (T.append n "/n") in (sr, sg ++ backgroundAxioms n)
 
 -- | @AI-generated
 --
 -- Background axioms about a common noun, given as constants in the signature.
 -- A tentative way to give background knowledge until it is designed properly:
--- for example, "woman" brings @woman_female : (x:entity)->(s:entity)->woman(x,s)->female(x)@,
+-- for example, "woman" brings @woman_female : (x:entity)->(s:entity)->woman/n(x,s)->female(x)@,
 -- which lets the pronoun "she" find a woman as its antecedent. Likewise, "donkey" brings
--- @donkey_not_human : (x:entity)->(s:entity)->donkey(x,s)->¬human(x)@ for the pronoun "it".
+-- @donkey_not_human : (x:entity)->(s:entity)->donkey/n(x,s)->¬human(x)@ for the pronoun "it".
 backgroundAxioms :: T.Text -> Signature
 backgroundAxioms n
   | n `elem` ["woman","girl","professor","assistant_professor"] = implies "female"
@@ -301,10 +306,10 @@ backgroundAxioms n
   | n `elem` ["donkey","car","hobby"] = excludes "human"
   | otherwise = []
   where
-    -- (x:entity)->(s:entity)->n(x,s)->q(x)
+    -- (x:entity)->(s:entity)->n/n(x,s)->q(x)
     implies q = axiom (T.concat [n, "_", q]) q (DTT.App (DTT.Con q) (DTT.Var 2))
-    -- (x:entity)->(s:entity)->n(x,s)->¬q(x)
+    -- (x:entity)->(s:entity)->n/n(x,s)->¬q(x)
     excludes q = axiom (T.concat [n, "_not_", q]) q (DTT.Pi (DTT.App (DTT.Con q) (DTT.Var 2)) DTT.Bot)
     axiom name q consequent =
-      [ (name, DTT.Pi DTT.Entity (DTT.Pi DTT.Entity (DTT.Pi (DTT.App (DTT.App (DTT.Con n) (DTT.Var 1)) (DTT.Var 0)) consequent)))
+      [ (name, DTT.Pi DTT.Entity (DTT.Pi DTT.Entity (DTT.Pi (DTT.App (DTT.App (DTT.Con (T.append n "/n")) (DTT.Var 1)) (DTT.Var 0)) consequent)))
       , (q, DTT.Pi DTT.Entity DTT.Type) ]
