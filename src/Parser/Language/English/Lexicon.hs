@@ -288,6 +288,7 @@ backgroundAxioms :: T.Text -> Signature
 backgroundAxioms n
   | n `elem` ["woman","girl","professor","assistant_professor"] = implies "female"
   | n `elem` ["man","boy"] = implies "male"
+  | n == "farmer" = implies "male"  -- false in general: a stopgap to see how "he" behaves in donkey sentences
   | n `elem` ["donkey","car","hobby"] = excludes "human"
   | otherwise = []
   where
