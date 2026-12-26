@@ -97,11 +97,11 @@ fromNLTKtoCCG (NLTKword w p lm) = case p of
   "NNP"  -> nounPhrase (properNameSR w)
   "NNPS" -> nounPhrase (properNameSR w)
   "PRP"  -> pronoun
-  "PRP$" -> lx "PRP$" detSubj (possessiveSR owner) ++ lx "PRP$" detObj (possessiveSR owner)
+  "PRP$" -> dets (possessiveSR owner)
   "DT"   -> determiner
   "PDT"  -> determiner
-  "NN"   -> lx "NN" N (commonNounWithAxioms l) ++ bareNoun 96
-  "NNS"  -> lx "NNS" N (commonNounWithAxioms l) ++ bareNoun 98 ++ mistaggedVerb
+  "NN"   -> lx "NN" N (commonNounWithAxioms l) ++ bareNoun 96 ++ (if l /= lw then mistaggedVerb else [])  -- "walks" as NN
+  "NNS"  -> lx "NNS" N (commonNounWithAxioms l) ++ bareNoun 97 ++ mistaggedVerb
   "RP"   -> [lexicalitem w "RP" 99 (vp `BS` vp) (adverbSR l)]  -- below the phrasal verbs in complexWords
   "JJ"   -> adjectiveEntries
   "JJR"  -> adjectiveEntries
@@ -138,30 +138,36 @@ fromNLTKtoCCG (NLTKword w p lm) = case p of
     subjNP = tv `SL` (tv `BS` np)
     objNP = tv `BS` (tv `SL` np)
     detSubj = subjNP `SL` N
-    detObj = objNP `SL` N
-    nounPhrase sr = lx p subjNP sr ++ lx p objNP sr
+    nounPhrase sr = lx p subjNP sr ++ object (\c -> c) sr
+    dets sr = lx p detSubj sr ++ object (`SL` N) sr
+    -- objects. The type-raised category T\(T/NP) also lets an indefinite in an if-clause take scope
+    -- over the whole conditional, with T=S/S ("If a farmer owns a donkey, ..."), so it is scored below
+    -- its instances for the objects of verbs and prepositions, which take scope locally.
+    -- The one for N\N is slightly lower, not to duplicate the object of a verb in a relative clause.
+    object f sr = concat [scored sc (lx p (f (x `BS` (x `SL` np))) sr) | (x,sc) <- [(vp,100), (vp `BS` vp,100), (N `BS` N,99.5)]]
+                  ++ scored 99 (lx p (f objNP) sr)
     -- bare nouns ("apples", "three years", "red apples"), read existentially. An adjective or
     -- a numeral that begins a bare noun phrase also does the work of the determiner.
     -- They are scored below the ordinary entries, so that they are used only when needed.
-    bareNoun sc = scored sc $ lx p subjNP bareNounSR ++ lx p objNP bareNounSR
+    bareNoun sc = scored sc $ nounPhrase bareNounSR
     bareNounSR = let (n, sg) = commonNounWithAxioms l in (betaReduce $ App (fst existentialSR) n, sg)
     bareModifier = scored 98 $ dets bareModifierSR
     bareModifierSR = let (m, sg) = attributiveSR l in (Lam (betaReduce $ App (fst existentialSR) (App m (Var 0))), sg)
-    -- third person singular verbs that NLTK mistakes for plural nouns ("Mary loves/NNS")
+    -- third person singular verbs that NLTK mistakes for nouns ("Mary loves/NNS", "a farmer walks/NN")
     mistaggedVerb
-      | T.isSuffixOf "s" lw && not (T.isSuffixOf "ss" lw) = scored 97 $ fromNLTKtoCCG (NLTKword w "VBZ" (Just verbLemma))
+      | T.isSuffixOf "s" lw && not (T.isSuffixOf "ss" lw) = scored 99 $ fromNLTKtoCCG (NLTKword w "VBZ" (Just verbLemma))
       | otherwise = []
     -- the lemma given with NNS is that of a noun ("considers"), so the verbal ending is removed here
     verbLemma
       | T.isSuffixOf "ies" lw && T.length lw > 4 = T.append (T.dropEnd 3 lw) "y"
       | any (`T.isSuffixOf` lw) ["sses","shes","ches","xes","zzes","oes"] = T.dropEnd 2 lw
       | otherwise = T.dropEnd 1 lw
-    scored sc = map (\node -> node {score = sc / 100})
+    scored sc = map (\node -> node {score = score node * sc / 100})
     -- pronouns
     pronoun
       | lw `elem` ["he","she","i","we","they"] = lx "PRP" subjNP pronSR
-      | lw `elem` ["him","me","us","them","himself","herself","itself","themselves","myself","ourselves","yourself"] = lx "PRP" objNP pronSR
-      | otherwise = lx "PRP" subjNP pronSR ++ lx "PRP" objNP pronSR  -- you, her
+      | lw `elem` ["him","me","us","them","himself","herself","itself","themselves","myself","ourselves","yourself"] = object (\c -> c) pronSR
+      | otherwise = nounPhrase pronSR  -- you, her
     pronSR = (Lam (App (Var 0) (pronTerm lw)), pronSig lw)
     pronTerm :: T.Text -> UDTT.Preterm
     pronTerm x
@@ -192,7 +198,6 @@ fromNLTKtoCCG (NLTKword w p lm) = case p of
       | lw `elem` ["the","this","that","these","those"] = dets definiteSR
       | lw `elem` ["few","many","most"] = dets (generalizedQuantifierSR l)
       | otherwise = dets existentialSR
-    dets sr = lx p detSubj sr ++ lx p detObj sr
     -- \n.\p.\v.(u:(x:entity)×nx⊤)×p(π1u)v
     existentialSR = ((Lam (Lam (Lamvec (Sigma (Sigma Entity (App (App (Var 3) (Var 0)) terminator)) (Appvec 1 (App (Var 2) (Proj Fst (Var 0)))))))), [])
     -- predicative indefinite (as in "is a holiday"): \n.\x.\c.nxc
