@@ -69,8 +69,8 @@ searchProofWithIncrementalDepth a b c d setting timeLimitDiff currentDepth maybe
 
 -- | Prover for lightblue:
 prove' :: QT.ProverBuilder
-prove' psSetting@QT.ProofSearchSetting{..} (DdB.ProofSearchQuery sig ctx typ) =  -- LiftT IO (Tree (U.Judgment U.DTT) UDTTrule)
-  let setting = waniSetting psSetting
+prove' psSetting@QT.ProofSearchSetting{..} proofScope (DdB.ProofSearchQuery sig ctx typ) =  -- LiftT IO (Tree (U.Judgment U.DTT) UDTTrule)
+  let setting = waniSetting psSetting proofScope
       ioResult = hojo ctx ((A.aEntityName,DdB.Type):sig) typ setting (M.maybe Nothing (\t -> M.Just $ toEnum (t * (10^9))) maxTime)
   in ListT.lift ioResult >>= \result ->
     ListT.fromFoldable (map A.aTreeTojTree' (WB.trees result))
@@ -81,7 +81,7 @@ prove' psSetting@QT.ProofSearchSetting{..} (DdB.ProofSearchQuery sig ctx typ) = 
 -- still take long to fail.
 proveWithTerm :: QT.ProofSearchSetting -> DdB.ProofSearchQuery -> DdB.Preterm -> IO [UDT.Tree QT.DTTrule DdB.Judgment]
 proveWithTerm psSetting (DdB.ProofSearchQuery sig ctx typ) term =
-  let setting = (waniSetting psSetting) { WB.timeLimit = M.Nothing }
+  let setting = (waniSetting psSetting QT.AllProof) { WB.timeLimit = M.Nothing }
       sigEnv = map (Data.Bifunctor.second A.fromDT2A) ((A.aEntityName,DdB.Type):sig)
       varEnv = map A.fromDT2A ctx
       goal = WB.Goal sigEnv varEnv (M.Just (A.fromDT2A term)) [A.fromDT2A typ]
@@ -93,8 +93,8 @@ proveWithTerm psSetting (DdB.ProofSearchQuery sig ctx typ) term =
           else return result
   in map A.aTreeTojTree' . WB.trees <$> atDepth 1
 
-waniSetting :: QT.ProofSearchSetting -> WB.Setting
-waniSetting QT.ProofSearchSetting{..} =
+waniSetting :: QT.ProofSearchSetting -> QT.ProofScope -> WB.Setting
+waniSetting QT.ProofSearchSetting{..} proofScope =
   WB.Setting {
         WB.mode = case logicSystem of
                     Nothing -> WB.Plain
@@ -108,7 +108,7 @@ waniSetting QT.ProofSearchSetting{..} =
                         Just t -> t
                         Nothing -> 100000,
         WB.debug = 1,
-        WB.sStatus = WB.statusDef{WB.allProof=True},
+        WB.sStatus = WB.statusDef{WB.allProof= proofScope == QT.AllProof},
         WB.oracle = oracle,
         WB.oracleThreshold=0.5,
         WB.enableNegativeOracle=enableNegativeOracle,

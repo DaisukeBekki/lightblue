@@ -8,6 +8,7 @@ module DTS.QueryTypes (
   , TypeChecker
   , TypeInferer
   , LogicSystem(..)
+  , ProofScope(..)
   , ProofSearchSetting(..)
   , defaultProofSearchSetting
   , ProverBuilder
@@ -80,6 +81,8 @@ type TypeInferer = Prover -> Bool -> UDTTdB.TypeInferQuery -> ListT IO DTTProofD
 
 data LogicSystem = Intuitionistic | Classical deriving (Eq, Show)
 
+data ProofScope = AllProof | FirstProofOnly deriving (Eq, Show)
+
 data ProofSearchSetting = ProofSearchSetting {
   maxDepth :: Maybe Int
   , maxTime :: Maybe Int
@@ -98,5 +101,5 @@ defaultProofSearchSetting = ProofSearchSetting Nothing Nothing (Just Intuitionis
 
 type Prover = DTTdB.ProofSearchQuery -> ListT IO DTTProofDiagram
 
-type ProverBuilder = ProofSearchSetting -> Prover
+type ProverBuilder = ProofSearchSetting -> ProofScope -> Prover
  
