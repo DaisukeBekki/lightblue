@@ -282,13 +282,19 @@ commonNounWithAxioms n = let (sr, sg) = commonNounSR n in (sr, sg ++ backgroundA
 -- Background axioms about a common noun, given as constants in the signature.
 -- A tentative way to give background knowledge until it is designed properly:
 -- for example, "woman" brings @woman_female : (x:entity)->(s:entity)->woman(x,s)->female(x)@,
--- which lets the pronoun "she" find a woman as its antecedent.
+-- which lets the pronoun "she" find a woman as its antecedent. Likewise, "donkey" brings
+-- @donkey_not_human : (x:entity)->(s:entity)->donkey(x,s)->¬human(x)@ for the pronoun "it".
 backgroundAxioms :: T.Text -> Signature
 backgroundAxioms n
   | n `elem` ["woman","girl","professor","assistant_professor"] = implies "female"
   | n `elem` ["man","boy"] = implies "male"
+  | n `elem` ["donkey","car","hobby"] = excludes "human"
   | otherwise = []
   where
     -- (x:entity)->(s:entity)->n(x,s)->q(x)
-    implies q = [ (T.concat [n, "_", q], DTT.Pi DTT.Entity (DTT.Pi DTT.Entity (DTT.Pi (DTT.App (DTT.App (DTT.Con n) (DTT.Var 1)) (DTT.Var 0)) (DTT.App (DTT.Con q) (DTT.Var 2)))))
-                , (q, DTT.Pi DTT.Entity DTT.Type) ]
+    implies q = axiom (T.concat [n, "_", q]) q (DTT.App (DTT.Con q) (DTT.Var 2))
+    -- (x:entity)->(s:entity)->n(x,s)->¬q(x)
+    excludes q = axiom (T.concat [n, "_not_", q]) q (DTT.Pi (DTT.App (DTT.Con q) (DTT.Var 2)) DTT.Bot)
+    axiom name q consequent =
+      [ (name, DTT.Pi DTT.Entity (DTT.Pi DTT.Entity (DTT.Pi (DTT.App (DTT.App (DTT.Con n) (DTT.Var 1)) (DTT.Var 0)) consequent)))
+      , (q, DTT.Pi DTT.Entity DTT.Type) ]
