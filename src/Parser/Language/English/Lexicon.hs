@@ -100,13 +100,13 @@ fromNLTKtoCCG (NLTKword w p lm) = case p of
   "PRP$" -> lx "PRP$" detSubj (possessiveSR owner) ++ lx "PRP$" detObj (possessiveSR owner)
   "DT"   -> determiner
   "PDT"  -> determiner
-  "NN"   -> lx "NN" N (commonNounWithAxioms l)
-  "NNS"  -> lx "NNS" N (commonNounWithAxioms l)
+  "NN"   -> lx "NN" N (commonNounWithAxioms l) ++ bareNoun 96
+  "NNS"  -> lx "NNS" N (commonNounWithAxioms l) ++ bareNoun 98 ++ mistaggedVerb
   "RP"   -> [lexicalitem w "RP" 99 (vp `BS` vp) (adverbSR l)]  -- below the phrasal verbs in complexWords
   "JJ"   -> adjectiveEntries
   "JJR"  -> adjectiveEntries
   "JJS"  -> adjectiveEntries
-  "CD"   -> lx "CD" (N `SL` N) (attributiveSR l)
+  "CD"   -> lx "CD" (N `SL` N) (attributiveSR l) ++ bareModifier
   "MD"   -> lx "MD" (vp `SL` vp) (sid,[])
   "TO"   -> lx "TO" (vp `SL` vp) (sid,[]) ++ preposition
   "IN"   -> case lw of
@@ -140,6 +140,23 @@ fromNLTKtoCCG (NLTKword w p lm) = case p of
     detSubj = subjNP `SL` N
     detObj = objNP `SL` N
     nounPhrase sr = lx p subjNP sr ++ lx p objNP sr
+    -- bare nouns ("apples", "three years", "red apples"), read existentially. An adjective or
+    -- a numeral that begins a bare noun phrase also does the work of the determiner.
+    -- They are scored below the ordinary entries, so that they are used only when needed.
+    bareNoun sc = scored sc $ lx p subjNP bareNounSR ++ lx p objNP bareNounSR
+    bareNounSR = let (n, sg) = commonNounWithAxioms l in (betaReduce $ App (fst existentialSR) n, sg)
+    bareModifier = scored 98 $ dets bareModifierSR
+    bareModifierSR = let (m, sg) = attributiveSR l in (Lam (betaReduce $ App (fst existentialSR) (App m (Var 0))), sg)
+    -- third person singular verbs that NLTK mistakes for plural nouns ("Mary loves/NNS")
+    mistaggedVerb
+      | T.isSuffixOf "s" lw && not (T.isSuffixOf "ss" lw) = scored 97 $ fromNLTKtoCCG (NLTKword w "VBZ" (Just verbLemma))
+      | otherwise = []
+    -- the lemma given with NNS is that of a noun ("considers"), so the verbal ending is removed here
+    verbLemma
+      | T.isSuffixOf "ies" lw && T.length lw > 4 = T.append (T.dropEnd 3 lw) "y"
+      | any (`T.isSuffixOf` lw) ["sses","shes","ches","xes","zzes","oes"] = T.dropEnd 2 lw
+      | otherwise = T.dropEnd 1 lw
+    scored sc = map (\node -> node {score = sc / 100})
     -- pronouns
     pronoun
       | lw `elem` ["he","she","i","we","they"] = lx "PRP" subjNP pronSR
@@ -189,7 +206,7 @@ fromNLTKtoCCG (NLTKword w p lm) = case p of
     -- adjectives
     adjectiveEntries
       | lw `elem` ["few","many","most"] = dets (generalizedQuantifierSR l)
-      | otherwise = lx p vp (predSR 1 l) ++ lx p (N `SL` N) (attributiveSR l)
+      | otherwise = lx p vp (predSR 1 l) ++ lx p (N `SL` N) (attributiveSR l) ++ bareModifier
     -- \n.\x.\c.(nxc)×((s:entity)×op(x,s))
     attributiveSR op = ((Lam (Lam (Lam (Sigma (App (App (Var 2) (Var 1)) (Var 0)) (Sigma Entity (App (App (Con op) (Var 3)) (Var 0))))))), [(op, DTT.Pi DTT.Entity (DTT.Pi DTT.Entity DTT.Type))])
     -- \p.\x.\c.px(\e.op(e)×ce)
