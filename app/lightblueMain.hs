@@ -46,7 +46,7 @@ import qualified JSeM as JSeM                         --jsem
 import qualified ML.Exp.Classification.Bounded as NLP --nlp-tools
 import qualified DTS.Prover.Oracle.Oracle as Oracle
 
-data Options = Options Lang Command I.Style NLI.ProverName FilePath Int Int Int Int Int Int Bool Bool Bool Bool (Maybe Int) Bool Bool Bool (Maybe Express.Browser) (Maybe Express.LexicalItemsPosition) Bool (Maybe FilePath) Bool
+data Options = Options Lang Command I.Style NLI.ProverName FilePath Int Int Int Int QT.ProofScope Int Int Bool Bool Bool Bool (Maybe Int) Bool Bool Bool (Maybe Express.Browser) (Maybe Express.LexicalItemsPosition) Bool (Maybe FilePath) Bool
 
 data Command =
   Parse I.ParseOutput
@@ -59,6 +59,12 @@ data Command =
     deriving (Show, Eq)
 
 data Lang = JP Resident.MorphAnalyzerName JFilter.FilterName | EN deriving (Show, Eq)
+
+proofScopeReader :: ReadM QT.ProofScope
+proofScopeReader = eitherReader $ \s -> case s of
+  "all"   -> Right QT.AllProof
+  "first" -> Right QT.FirstProofOnly
+  _       -> Left "proofscope must be all or first"
 
 lexicalPosReader :: ReadM Express.LexicalItemsPosition
 lexicalPosReader = eitherReader $ \s ->
@@ -202,6 +208,12 @@ optionParser =
       <> showDefault
       <> value (-1)
       <> metavar "INT" )
+    <*> option proofScopeReader
+      ( long "proofscope"
+      <> help "Search all proof or first proof only in inference"
+      <> showDefaultWith (const "first")
+      <> value QT.FirstProofOnly
+      <> metavar "all|first" )
     <*> option auto 
       ( long "maxdepth"
       <> help "Set the maximum search depth in proof search"
@@ -298,7 +310,7 @@ main = customExecParser p opts >>= lightblueMain
         p = prefs showHelpOnEmpty
 
 lightblueMain :: Options -> IO ()
-lightblueMain (Options lang commands style proverName filepath beamW nParse nTypeCheck nProof maxDepth maxTime noTypeCheck noInference ifTime verbose mDepth noShowCat noShowSem leafVertical mExpressBrowser mLexPos enableOracle mOracleEmbedding enableNegativeOracle) = do
+lightblueMain (Options lang commands style proverName filepath beamW nParse nTypeCheck nProof proofScope maxDepth maxTime noTypeCheck noInference ifTime verbose mDepth noShowCat noShowSem leafVertical mExpressBrowser mLexPos enableOracle mOracleEmbedding enableNegativeOracle) = do
   start <- Time.getCurrentTime
   (langOptions, stopAnalyzer) <- case lang of
                    JP morphaName filterName -> do
@@ -322,7 +334,7 @@ lightblueMain (Options lang commands style proverName filepath beamW nParse nTyp
                 _   -> T.readFile filepath
   let ifPurify = True
       ifDebug = Nothing
-      parseSetting = CP.ParseSetting langOptions beamW nParse nTypeCheck nProof ifPurify ifDebug noInference verbose
+      parseSetting = CP.ParseSetting langOptions beamW nParse nTypeCheck proofScope nProof ifPurify ifDebug noInference verbose
   -- | Main routine
   lightblueMainLocal commands parseSetting contents
   -- | Stop the morphological analyzer (if it has been started)
@@ -350,8 +362,8 @@ lightblueMain (Options lang commands style proverName filepath beamW nParse nTyp
                 else return Nothing
       let handle = S.stdout
           prover = NLI.getProver proverName $ QT.defaultProofSearchSetting {
-            QT.maxDepth = (Just maxDepth),
-            QT.maxTime = (Just maxTime),
+            QT.maxDepth = Just maxDepth,
+            QT.maxTime = Just maxTime,
             QT.oracle = maybeOracle,
             QT.enableNegativeOracle = enableNegativeOracle
             }
@@ -517,7 +529,7 @@ test = do
       typeA = DTT.Type
       tcq = UDTT.Judgment signature context termM typeA
       prover = NLI.getProver NLI.Wani QT.defaultProofSearchSetting
-  typeCheckResults <- toList $ typeCheck prover False tcq
+  typeCheckResults <- toList $ typeCheck (prover QT.AllProof) False tcq
   T.putStrLn $ I.startMathML
   T.putStrLn $ I.toMathML $ DTTwN.fromDeBruijnSignature signature
   T.putStrLn $ I.endMathML

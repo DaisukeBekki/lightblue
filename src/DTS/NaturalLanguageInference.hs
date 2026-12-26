@@ -116,7 +116,7 @@ type DiagramSelector = UDTT.TypeCheckQuery -> IO (Maybe QT.DTTProofDiagram)
 -- | If noInference = True, it does not execute inference.
 -- | The specification of this function reflects a view about what are entailments between texts,          
 -- | that is an interface problem between natural language semantics and logic
-parseWithTypeCheck :: CP.ParseSetting -> QT.Prover -> DTT.Signature -> DTT.Context -> [T.Text] -> ParseResult
+parseWithTypeCheck :: CP.ParseSetting -> (QT.ProofScope -> QT.Prover) -> DTT.Signature -> DTT.Context -> [T.Text] -> ParseResult
 parseWithTypeCheck ps prover signtr contxt txts =
   let nodes = sequentialParsing ps txts
   in sequentialTypeCheck ps prover signtr contxt nodes
@@ -132,15 +132,16 @@ sequentialParsing ps txts =
     -- |        =join=>           ListT IO CCG.Node
     -- |        =takeNbest Int => ListT IO CCG.Node
 
-sequentialTypeCheck :: CP.ParseSetting -> QT.Prover -> DTT.Signature -> DTT.Context -> Discourse -> ParseResult
+sequentialTypeCheck :: CP.ParseSetting -> (QT.ProofScope -> QT.Prover) -> DTT.Signature -> DTT.Context -> Discourse -> ParseResult
 sequentialTypeCheck _ _ _ [] [] = NoSentence     -- ^ Context is empty and no sentece is given 
 sequentialTypeCheck ps prover signtr (typ:contxt) [] = -- ^ Context is given and no more sentence (= All parse done)
+  let prover' = prover (CP.proofScope ps) in
   if CP.noInference ps
     then NoSentence
     else let psqPos = DTT.ProofSearchQuery signtr contxt $ typ 
-             resultPos = takeNbest (CP.nProof ps) $ prover psqPos
+             resultPos = takeNbest (CP.nProof ps) $ prover' psqPos
              psqNeg = DTT.ProofSearchQuery signtr contxt $ DTT.Pi typ DTT.Bot
-             resultNeg = takeNbest (CP.nProof ps) $ prover psqNeg
+             resultNeg = takeNbest (CP.nProof ps) $ prover' psqNeg
          in InferenceResults (QueryAndDiagrams psqPos resultPos) (QueryAndDiagrams psqNeg resultNeg)
 sequentialTypeCheck ps prover signtr contxt ((text,nodes):rests) = 
   SentenceAndParseTrees text $ 
@@ -149,7 +150,7 @@ sequentialTypeCheck ps prover signtr contxt ((text,nodes):rests) =
              tcQuery = UDTT.TypeInferQuery signtr' contxt (CCG.sem node)
              tcQuery' = UDTT.Judgment signtr' contxt (CCG.sem node) DTT.Type
          in ParseTreeAndFelicityChecks node signtr' tcQuery' $ 
-              let tiDiagrams = TY.typeInfer prover (CP.verbose ps) tcQuery
+              let tiDiagrams = TY.typeInfer (prover QT.AllProof) (CP.verbose ps) tcQuery
                   tcDiagrams = takeNbest (CP.nTypeCheck ps) $ do
                     tiDiagram <- tiDiagrams
                     guard $ case DTT.typ (Tree.node tiDiagram) of

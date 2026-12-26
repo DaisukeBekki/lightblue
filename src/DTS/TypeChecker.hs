@@ -34,7 +34,7 @@ type DTTProofDiagram = Tree QT.DTTrule (DTTdB.Judgment)
 
 -- | A skeltal prover
 nullProver :: QT.ProverBuilder
-nullProver _ _ = fromFoldable []
+nullProver _ _ _ = fromFoldable []
 
 -- | The default type inference for UDTT
 typeInfer :: QT.TypeInferer -- | QT.Prover -> Bool -> UDTTdB.TypeInferQuery -> ListT IO QT.TypeCheckResult
