@@ -97,8 +97,7 @@ parseWithTypeCheck :: Int -> T.Text -> IO NLI.ParseResult
 parseWithTypeCheck beam sentence = do
   useOnlybeamParseSetting <- defaultParseSetting' beam -- useOnlybeamParseSetting :: CP.ParseSetting
   let prover = NLI.getProver NLI.Wani $ QT.ProofSearchSetting Nothing Nothing (Just QT.Classical) (-1) True False False Nothing False
-  let parseResult = NLI.parseWithTypeCheck useOnlybeamParseSetting prover [("dummy",DTT.Entity)] [] $ T.lines sentence
-  return parseResult
+  NLI.parseWithTypeCheck useOnlybeamParseSetting prover [("dummy",DTT.Entity)] [] $ T.lines sentence
 
 -- for seeing proof search diagram
 -- discourceを用いてParseResultを取り出す
@@ -106,8 +105,7 @@ parseWithTypeCheck3 :: [T.Text] -> IO NLI.ParseResult
 parseWithTypeCheck3 discource = do
   parseSetting <- defaultParseSettingForInference
   let prover = NLI.getProver NLI.Wani $ QT.ProofSearchSetting Nothing Nothing (Just QT.Classical) (-1) True False False Nothing False
-  let parseResult = NLI.parseWithTypeCheck parseSetting prover [("dummy",DTT.Entity)] [] discource
-  return parseResult
+  NLI.parseWithTypeCheck parseSetting prover [("dummy",DTT.Entity)] [] discource
   
 
 getTypeCheckDiagram :: NLI.ParseResult -> [QT.DTTProofDiagram]

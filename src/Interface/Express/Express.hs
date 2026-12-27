@@ -490,7 +490,7 @@ showExpressInference dsp mBrowser ps _prover _signtr _contxt sentences = do
   atomicWriteIORef currentNProofRef (CP.nProof ps)
 
   -- 逐次パース
-  let discourseLT = NLI.sequentialParsing ps sentences
+  discourseLT <- NLI.sequentialParsing ps sentences
   let idxd = zip ([0..] :: [Int]) discourseLT
       initProgress = [ SentenceProgress txt [] False
                      | (_i,(txt,_)) <- idxd

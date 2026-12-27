@@ -33,10 +33,11 @@ module DTS.NaturalLanguageInference (
   , takeNbest
   ) where
 
-import Control.Monad (join,guard)        --base
+import Control.Monad (join,guard,forM)    --base
 import Control.Monad.State (lift)         --mtl
 import Control.Monad.IO.Class (liftIO)    --base
 import Control.Parallel (par,pseq)        --base
+import Control.Concurrent.MVar (newMVar, modifyMVar) --base
 import qualified System.IO as S           --base
 import qualified Data.Char as C           --base
 import qualified Data.Text.Lazy as T      --text
@@ -114,21 +115,36 @@ data ParseTreeAndFelicityCheckExpress =
 type NodeSelector = ListT IO CCG.Node -> IO (Maybe CCG.Node)
 type DiagramSelector = UDTT.TypeCheckQuery -> IO (Maybe QT.DTTProofDiagram)
 
+-- | Make an IO action that runs the given action at most once and shares its result.
+-- | (If the action throws an exception, nothing is remembered and the next call tries again.)
+once :: IO a -> IO (IO a)
+once action = do
+  mv <- newMVar Nothing
+  return $ modifyMVar mv $ \m -> case m of
+    Just x  -> return (m, x)
+    Nothing -> do
+      x <- action
+      return (Just x, x)
+
 -- | Parse sequential texts, and check their semantic felicity condition.
 -- | If noInference = True, it does not execute inference.
 -- | The specification of this function reflects a view about what are entailments between texts,          
 -- | that is an interface problem between natural language semantics and logic
-parseWithTypeCheck :: CP.ParseSetting -> QT.Prover -> DTT.Signature -> DTT.Context -> [T.Text] -> ParseResult
-parseWithTypeCheck ps prover signtr contxt txts =
-  let nodes = sequentialParsing ps txts
-  in sequentialTypeCheck ps prover signtr contxt nodes
+parseWithTypeCheck :: CP.ParseSetting -> QT.Prover -> DTT.Signature -> DTT.Context -> [T.Text] -> IO ParseResult
+parseWithTypeCheck ps prover signtr contxt txts = do
+  discourseNodes <- sequentialParsing ps txts
+  return $ sequentialTypeCheck ps prover signtr contxt discourseNodes
   
 type Discourse = [(T.Text, ListT IO CCG.Node)]
 
-sequentialParsing :: CP.ParseSetting -> [T.Text] -> Discourse
+sequentialParsing :: CP.ParseSetting -> [T.Text] -> IO Discourse
 sequentialParsing ps txts = 
-  parallelFor txts $ \txt -> (txt, takeNbest (CP.nParse ps) $ join $ fmap fromFoldable $ lift $ Partial.simpleParse ps txt)
+  forM txts $ \txt -> do
+    parseOnce <- once $ Partial.simpleParse ps txt
+    return (txt, takeNbest (CP.nParse ps) $ join $ fmap fromFoldable $ lift parseOnce)
     -- | T.Text =simpleParse=>    IO [CCG.Node]
+    -- |        =once=>           IO IO [CCG.Node]
+    -- |        <-                IO [CCG.Node]
     -- |        =lift=>           ListT IO [CCG.node] 
     -- |        =fmap(foldable)=> ListT IO (ListT IO CCG.Node)
     -- |        =join=>           ListT IO CCG.Node
