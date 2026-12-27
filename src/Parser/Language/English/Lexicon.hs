@@ -98,10 +98,11 @@ fromNLTKtoCCG :: NLTKword -> [Node]
 fromNLTKtoCCG (NLTKword w p lm) = case p of
   _ | lw `elem` ["n't","not"] && p == "RB" -> lx "RB" (vp `SL` vp) negOperator2
     | lw == "either" -> lx p (s `SL` s `SL` CONJ `SL` s) eitherSR  -- NLTK tags it as CC or DT
-  "NNP"  -> nounPhrase (properNameSR w)
-  "NNPS" -> nounPhrase (properNameSR w)
+  "NNP"  -> nounPhrase properNameWithAxioms
+  "NNPS" -> nounPhrase properNameWithAxioms
   "PRP"  -> pronoun
-  "PRP$" -> dets (possessiveSR owner)
+  "PRP$" -> dets (possessiveSR owner) ++ (if lw == "her" then object (\c -> c) pronSR else [])  -- "makes her/PRP$ bored"
+  "POS"  -> genitive
   "DT"   -> determiner
   "PDT"  -> determiner
   "NN"   -> lx "NN" N (commonNounWithAxioms l) ++ bareNoun 96 ++ (if l /= lw then mistaggedVerb else [])  -- "walks" as NN
@@ -119,6 +120,7 @@ fromNLTKtoCCG (NLTKword w p lm) = case p of
               _      -> preposition
   "RB"   -> [lexicalitem w "RB" 99 (vp `BS` vp) (adverbSR (l./"adv"))]  -- below the phrasal verbs ("sat down" with down/RB)
   "WP"   -> relativePronoun
+  "WP$"  -> lx p (relative vp `SL` N) whoseSR ++ lx p (relative (s `SL` np) `SL` N) whoseSR
   "WDT"  -> relativePronoun ++ (if lw == "that" then lx "WDT" (s `SL` s) (sid,[]) else [])
   "CC"   -> case lw of
               "and"    -> lx "CC" CONJ andSR
@@ -151,6 +153,14 @@ fromNLTKtoCCG (NLTKword w p lm) = case p of
     -- The one for N\N is slightly lower, not to duplicate the object of a verb in a relative clause.
     object f sr = concat [scored sc (lx p (f (x `BS` (x `SL` np))) sr) | (x,sc) <- [(vp,100), (vp `BS` vp,100), (N `BS` N,99.5)]]
                   ++ scored 99 (lx p (f objNP) sr)
+    -- proper names, with stopgap axioms on the gender of the first names in the example sentences,
+    -- such as @John_male : male(John)@, for the pronouns "he" and "she"
+    properNameWithAxioms = let (sr, sg) = properNameSR w in (sr, sg ++ nameAxioms)
+    nameAxioms
+      | w `elem` ["John","Bill","Henry","Otto","Phineas"] = nameIs "male"
+      | w `elem` ["Mary","Sue","Susan"] = nameIs "female"
+      | otherwise = []
+    nameIs q = [(T.concat [w, "_", q], DTT.App (DTT.Con q) (DTT.Con w)), (q, DTT.Pi DTT.Entity DTT.Type)]
     -- bare nouns ("apples", "three years", "red apples"), read existentially. An adjective or
     -- a numeral that begins a bare noun phrase also does the work of the determiner.
     -- They are scored below the ordinary entries, so that they are used only when needed.
@@ -192,13 +202,22 @@ fromNLTKtoCCG (NLTKword w p lm) = case p of
               "its" -> pronTerm "it"
               _     -> Asp Entity
     -- \n.\p.\v. p(π1 @(x:entity)×(nx⊤ × poss(x,owner))) v
-    possessiveSR o = ((Lam (Lam (Lamvec (Appvec 0 (App (Var 1) (Proj Fst (Asp (Sigma Entity (Sigma (App (App (Var 3) (Var 0)) terminator) (App (App (Con "poss") (Var 1)) o)))))))))),
-                      ("poss", DTT.Pi DTT.Entity (DTT.Pi DTT.Entity DTT.Type)) : pronSig lw)
+    possessiveSR o = ((Lam (Lam (Lamvec (Appvec 0 (App (Var 1) (possessed (Var 3) o)))))), possSig : pronSig lw)
+    -- π1 @(x:entity)×(nx⊤ × poss(x,o)), where n is given under x, and o under x and the proof of nx⊤
+    possessed n o = Proj Fst (Asp (Sigma Entity (Sigma (App (App n (Var 0)) terminator) (App (App (Con "poss") (Var 1)) o))))
+    possSig = ("poss", DTT.Pi DTT.Entity (DTT.Pi DTT.Entity DTT.Type))
+    -- the genitive 's: (X/N)\X, where X is a noun phrase ("John's dog") or a relative
+    -- pronoun with its noun ("whose guardian's employer")
+    genitive = concat [lx p ((x `SL` N) `BS` x) genitiveSR | x <- [subjNP, relative vp, relative (s `SL` np)]]
+               ++ object (\x -> (x `SL` N) `BS` x) genitiveSR
+    -- \q.\n.\p.q(\y.p(π1 @(x:entity)×(nx⊤ × poss(x,y))))
+    genitiveSR = ((Lam (Lam (Lam (App (Var 2) (Lam (App (Var 1) (possessed (Var 3) (Var 2)))))))), [possSig])
     -- determiners
     determiner
       | lw `elem` ["a","an"] = dets existentialSR ++ lx p (vp `SL` N) predicativeSR
       | lw == "some" = dets existentialSR
-      | lw `elem` ["every","each","all","any"] = dets universalSR
+      | lw `elem` ["every","each","any"] = dets universalSR
+      | lw == "all" = dets universalSR ++ scored 99 (lx p (vp `SL` vp) (sid,[]))  -- floating ("They are all junior"), vacuous until plurals are treated
       | lw == "no" = dets negativeSR
       | lw `elem` ["the","this","that","these","those"] = dets definiteSR
       | lw `elem` ["few","many","most"] = dets (generalizedQuantifierSR (l./"q"))
@@ -230,14 +249,17 @@ fromNLTKtoCCG (NLTKword w p lm) = case p of
     -- \p.\q.\c.(u:p⊤)→qc
     conditionalSR = ((Lam (Lam (Lam (Pi (App (Var 2) terminator) (App (Var 2) (Var 1)))))), [])
     -- relative pronouns: N\N/(S\NP) and N\N/(S/NP); \p.\n.\x.\c.(nxc)×(px⊤)
-    relativePronoun = lx p ((N `BS` N) `SL` vp) relativeSR ++ lx p ((N `BS` N) `SL` (s `SL` np)) relativeSR
+    relativePronoun = lx p (relative vp) relativeSR ++ lx p (relative (s `SL` np)) relativeSR
+    relative x = (N `BS` N) `SL` x
     relativeSR = ((Lam (Lam (Lam (Lam (Sigma (App (App (Var 2) (Var 1)) (Var 0)) (App (App (Var 4) (Var 2)) terminator)))))), [])
+    -- \m.\p.\n.\x.\c.(nxc)×p(π1 @(y:entity)×(my⊤ × poss(y,x)))⊤
+    whoseSR = ((Lam (Lam (Lam (Lam (Lam (Sigma (App (App (Var 2) (Var 1)) (Var 0)) (App (App (Var 4) (possessed (Var 6) (Var 4))) terminator))))))), [possSig])
     eitherSR = ((Lam (Lam (Lam (Lam (App (App (Var 2) (App (Var 3) (Var 0))) (App (Var 1) (Var 0))))))), [])
     -- verbs
     verbEntries
       | l == "be" = lx p (vp `SL` np) copulaSR ++ lx p (vp `SL` vp) (sid,[])
       | l `elem` ["do","have"] = lx p (vp `SL` vp) (sid,[]) ++ basicVerb
-      | l == "wan" || lw == "wanna" = lx p (vp `SL` vp) (subjectControlSR "want/s")
+      | lw == "wan na" = lx p (vp `SL` vp) (subjectControlSR "want/s")
       | otherwise = basicVerb
                     ++ (if l `elem` attitudeVerbs then lx p (vp `SL` s) (clausalSR (l./"s")) else [])
                     ++ (if l `elem` subjectControlVerbs then lx p (vp `SL` vp) (subjectControlSR (l./"s")) else [])
@@ -250,7 +272,7 @@ fromNLTKtoCCG (NLTKword w p lm) = case p of
     attitudeVerbs = ["believe","think","claim","say","know","consider","doubt","expect","hope","tell","suppose"]
     subjectControlVerbs = ["try","want","hope","decide","promise","expect","refuse","plan","stop","begin","start","like"]
     objectControlVerbs = ["persuade","ask","tell","promise","force","allow"]
-    raisingToObjectVerbs = ["believe","consider","expect","want"]
+    raisingToObjectVerbs = ["believe","consider","expect","want","make"]  -- "make" also with an adjective ("makes her bored")
     -- \y.\x.\c.(e:entity)×op(x,y,e)×ce
     transitiveSR op = ((Lam (Lam (Lam (Sigma Entity (Sigma (App (App (App (Con op) (Var 2)) (Var 3)) (Var 0)) (App (Var 2) (Var 1))))))), [(op, DTT.Pi DTT.Entity (DTT.Pi DTT.Entity (DTT.Pi DTT.Entity DTT.Type)))])
     -- \p.\x.\c.(e:entity)×op(x,p⊤,e)×ce
@@ -273,6 +295,7 @@ complexWords = concat [
   mylex ["walk in","walks in","walked in"] "comp" vp (predSR 1 "walk_in/i"),
   mylex ["come in","comes in","came in"] "comp" vp (predSR 1 "come_in/i"),
   mylex ["sit down","sits down","sat down"] "comp" vp (predSR 1 "sit_down/i"),
+  fromNLTKtoCCG (NLTKword "wan na" "VBP" (Just "want")),  -- "wanna", as NLTK divides it
   mylex ["assistant professor","assistant professors"] "comp" N (commonNounWithAxioms "assistant_professor"),
   -- expletive "it" (as in "it is a holiday"), limited to "it is a N" until features
   -- can tell it from the anaphoric one: \n.\c.n(it)(c), where "it" is a constant
