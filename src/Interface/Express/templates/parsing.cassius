@@ -38,11 +38,20 @@
   display: none;
 #sembtn
   font-weight: bold;
+/* Toggle control for the Lexical Items sections (hidden at first) */
+#lex-toggle
+  display: none;
+#lex-toggle:checked ~ * .tab-leaves
+  display: none;
+#lexbtn
+  font-weight: bold;
 
 /* Root flags to toggle rows via class (robust) */
 #parsing-view.hidden-cat .cathide
   display: none;
 #parsing-view.hidden-sem .semhide
+  display: none;
+#parsing-view.hidden-lex .tab-leaves
   display: none;
 
 .btn-shutdown

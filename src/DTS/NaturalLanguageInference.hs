@@ -19,6 +19,8 @@ module DTS.NaturalLanguageInference (
   , ParseResult(..)
   , ParseTreeAndFelicityChecks(..)
   , QueryAndDiagrams(..)
+  , buildPSQueries
+  , typeCheckOneSentence
   , sequentialParsing
   , parseWithTypeCheck
   , trawlParseResult
@@ -31,10 +33,11 @@ module DTS.NaturalLanguageInference (
   , takeNbest
   ) where
 
-import Control.Monad (join,guard)        --base
+import Control.Monad (join,guard,forM)    --base
 import Control.Monad.State (lift)         --mtl
 import Control.Monad.IO.Class (liftIO)    --base
 import Control.Parallel (par,pseq)        --base
+import Control.Concurrent.MVar (newMVar, modifyMVar) --base
 import qualified System.IO as S           --base
 import qualified Data.Char as C           --base
 import qualified Data.Text.Lazy as T      --text
@@ -112,25 +115,64 @@ data ParseTreeAndFelicityCheckExpress =
 type NodeSelector = ListT IO CCG.Node -> IO (Maybe CCG.Node)
 type DiagramSelector = UDTT.TypeCheckQuery -> IO (Maybe QT.DTTProofDiagram)
 
+-- | Make an IO action that runs the given action at most once and shares its result.
+-- | (If the action throws an exception, nothing is remembered and the next call tries again.)
+once :: IO a -> IO (IO a)
+once action = do
+  mv <- newMVar Nothing
+  return $ modifyMVar mv $ \m -> case m of
+    Just x  -> return (m, x)
+    Nothing -> do
+      x <- action
+      return (Just x, x)
+
 -- | Parse sequential texts, and check their semantic felicity condition.
 -- | If noInference = True, it does not execute inference.
 -- | The specification of this function reflects a view about what are entailments between texts,          
 -- | that is an interface problem between natural language semantics and logic
-parseWithTypeCheck :: CP.ParseSetting -> (QT.ProofScope -> QT.Prover) -> DTT.Signature -> DTT.Context -> [T.Text] -> ParseResult
-parseWithTypeCheck ps prover signtr contxt txts =
-  let nodes = sequentialParsing ps txts
-  in sequentialTypeCheck ps prover signtr contxt nodes
+parseWithTypeCheck :: CP.ParseSetting -> (QT.ProofScope -> QT.Prover) -> DTT.Signature -> DTT.Context -> [T.Text] -> IO ParseResult
+parseWithTypeCheck ps prover signtr contxt txts = do
+  discourseNodes <- sequentialParsing ps txts
+  return $ sequentialTypeCheck ps prover signtr contxt discourseNodes
   
 type Discourse = [(T.Text, ListT IO CCG.Node)]
 
-sequentialParsing :: CP.ParseSetting -> [T.Text] -> Discourse
+sequentialParsing :: CP.ParseSetting -> [T.Text] -> IO Discourse
 sequentialParsing ps txts = 
-  parallelFor txts $ \txt -> (txt, takeNbest (CP.nParse ps) $ join $ fmap fromFoldable $ lift $ Partial.simpleParse ps txt)
+  forM txts $ \txt -> do
+    parseOnce <- once $ Partial.simpleParse ps txt
+    return (txt, takeNbest (CP.nParse ps) $ join $ fmap fromFoldable $ lift parseOnce)
     -- | T.Text =simpleParse=>    IO [CCG.Node]
+    -- |        =once=>           IO IO [CCG.Node]
+    -- |        <-                IO [CCG.Node]
     -- |        =lift=>           ListT IO [CCG.node] 
     -- |        =fmap(foldable)=> ListT IO (ListT IO CCG.Node)
     -- |        =join=>           ListT IO CCG.Node
     -- |        =takeNbest Int => ListT IO CCG.Node
+
+-- | The proof search queries for the inference: positive and negative
+buildPSQueries :: DTT.Signature -> DTT.Context -> DTT.Preterm -> (DTT.ProofSearchQuery, DTT.ProofSearchQuery)
+buildPSQueries signtr contxt typ =
+  ( DTT.ProofSearchQuery signtr contxt typ
+  , DTT.ProofSearchQuery signtr contxt $ DTT.Pi typ DTT.Bot)
+
+-- | Type check the semantic representation of a single parse tree against the signature and context so far.
+-- | Returns the extended signature, the type check query (for display), and the type check diagrams
+-- | (at most nTypeCheck, whose type is either type or kind).
+typeCheckOneSentence :: CP.ParseSetting -> QT.Prover -> DTT.Signature -> DTT.Context -> CCG.Node
+                     -> (DTT.Signature, UDTT.TypeCheckQuery, ListT IO QT.DTTProofDiagram)
+typeCheckOneSentence ps prover signtr contxt node =
+  let signtr' = L.nub $ (CCG.sig node) ++ signtr
+      tiQuery = UDTT.TypeInferQuery signtr' contxt (CCG.sem node)
+      tcQuery = UDTT.Judgment signtr' contxt (CCG.sem node) DTT.Type
+      tcDiagrams = takeNbest (CP.nTypeCheck ps) $ do
+        tiDiagram <- TY.typeInfer prover (CP.verbose ps) tiQuery
+        guard $ case DTT.typ (Tree.node tiDiagram) of
+                  DTT.Type -> True
+                  DTT.Kind -> True
+                  _ -> False
+        return tiDiagram
+  in (signtr', tcQuery, tcDiagrams)
 
 sequentialTypeCheck :: CP.ParseSetting -> (QT.ProofScope -> QT.Prover) -> DTT.Signature -> DTT.Context -> Discourse -> ParseResult
 sequentialTypeCheck _ _ _ [] [] = NoSentence     -- ^ Context is empty and no sentece is given 
@@ -138,29 +180,18 @@ sequentialTypeCheck ps prover signtr (typ:contxt) [] = -- ^ Context is given and
   let prover' = prover (CP.proofScope ps) in
   if CP.noInference ps
     then NoSentence
-    else let psqPos = DTT.ProofSearchQuery signtr contxt $ typ 
+    else let (psqPos, psqNeg)= buildPSQueries signtr contxt typ
              resultPos = takeNbest (CP.nProof ps) $ prover' psqPos
-             psqNeg = DTT.ProofSearchQuery signtr contxt $ DTT.Pi typ DTT.Bot
              resultNeg = takeNbest (CP.nProof ps) $ prover' psqNeg
          in InferenceResults (QueryAndDiagrams psqPos resultPos) (QueryAndDiagrams psqNeg resultNeg)
-sequentialTypeCheck ps prover signtr contxt ((text,nodes):rests) = 
-  SentenceAndParseTrees text $ 
-    parallelM nodes $ \node -> 
-         let signtr' = L.nub $ (CCG.sig node) ++ signtr
-             tcQuery = UDTT.TypeInferQuery signtr' contxt (CCG.sem node)
-             tcQuery' = UDTT.Judgment signtr' contxt (CCG.sem node) DTT.Type
-         in ParseTreeAndFelicityChecks node signtr' tcQuery' $ 
-              let tiDiagrams = TY.typeInfer (prover QT.AllProof) (CP.verbose ps) tcQuery
-                  tcDiagrams = takeNbest (CP.nTypeCheck ps) $ do
-                    tiDiagram <- tiDiagrams
-                    guard $ case DTT.typ (Tree.node tiDiagram) of
-                              DTT.Type -> True
-                              DTT.Kind -> True
-                              _ -> False
-                    return tiDiagram
-              in parallelM tcDiagrams $ \tcDiagram -> 
-                   let contxt' = (DTT.trm $ Tree.node tcDiagram):contxt
-                   in (tcDiagram, sequentialTypeCheck ps prover signtr' contxt' rests)
+sequentialTypeCheck ps prover signtr contxt ((text,nodes):rests) =
+  SentenceAndParseTrees text $
+    parallelM nodes $ \node ->
+      let (signtr', tcQuery, tcDiagrams) = typeCheckOneSentence ps (prover QT.AllProof) signtr contxt node
+      in ParseTreeAndFelicityChecks node signtr' tcQuery $
+           parallelM tcDiagrams $ \tcDiagram ->
+             let contxt' = (DTT.trm $ Tree.node tcDiagram):contxt
+             in (tcDiagram, sequentialTypeCheck ps prover signtr' contxt' rests)
 
 -- | Take n element from the top of the list.
 -- | If n < 0, it returns all the elements.
