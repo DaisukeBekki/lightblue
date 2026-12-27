@@ -19,6 +19,8 @@ module DTS.NaturalLanguageInference (
   , ParseResult(..)
   , ParseTreeAndFelicityChecks(..)
   , QueryAndDiagrams(..)
+  , buildPSQueries
+  , typeCheckOneSentence
   , sequentialParsing
   , parseWithTypeCheck
   , trawlParseResult
@@ -132,34 +134,47 @@ sequentialParsing ps txts =
     -- |        =join=>           ListT IO CCG.Node
     -- |        =takeNbest Int => ListT IO CCG.Node
 
+-- | The proof search queries for the inference: positive and negative
+buildPSQueries :: DTT.Signature -> DTT.Context -> DTT.Preterm -> (DTT.ProofSearchQuery, DTT.ProofSearchQuery)
+buildPSQueries signtr contxt typ =
+  ( DTT.ProofSearchQuery signtr contxt typ
+  , DTT.ProofSearchQuery signtr contxt $ DTT.Pi typ DTT.Bot)
+
+-- | Type check the semantic representation of a single parse tree against the signature and context so far.
+-- | Returns the extended signature, the type check query (for display), and the type check diagrams
+-- | (at most nTypeCheck, whose type is either type or kind).
+typeCheckOneSentence :: CP.ParseSetting -> QT.Prover -> DTT.Signature -> DTT.Context -> CCG.Node
+                     -> (DTT.Signature, UDTT.TypeCheckQuery, ListT IO QT.DTTProofDiagram)
+typeCheckOneSentence ps prover signtr contxt node =
+  let signtr' = L.nub $ (CCG.sig node) ++ signtr
+      tiQuery = UDTT.TypeInferQuery signtr' contxt (CCG.sem node)
+      tcQuery = UDTT.Judgment signtr' contxt (CCG.sem node) DTT.Type
+      tcDiagrams = takeNbest (CP.nTypeCheck ps) $ do
+        tiDiagram <- TY.typeInfer prover (CP.verbose ps) tiQuery
+        guard $ case DTT.typ (Tree.node tiDiagram) of
+                  DTT.Type -> True
+                  DTT.Kind -> True
+                  _ -> False
+        return tiDiagram
+  in (signtr', tcQuery, tcDiagrams)
+
 sequentialTypeCheck :: CP.ParseSetting -> QT.Prover -> DTT.Signature -> DTT.Context -> Discourse -> ParseResult
 sequentialTypeCheck _ _ _ [] [] = NoSentence     -- ^ Context is empty and no sentece is given 
 sequentialTypeCheck ps prover signtr (typ:contxt) [] = -- ^ Context is given and no more sentence (= All parse done)
   if CP.noInference ps
     then NoSentence
-    else let psqPos = DTT.ProofSearchQuery signtr contxt $ typ 
+    else let (psqPos, psqNeg)= buildPSQueries signtr contxt typ 
              resultPos = takeNbest (CP.nProof ps) $ prover psqPos
-             psqNeg = DTT.ProofSearchQuery signtr contxt $ DTT.Pi typ DTT.Bot
              resultNeg = takeNbest (CP.nProof ps) $ prover psqNeg
          in InferenceResults (QueryAndDiagrams psqPos resultPos) (QueryAndDiagrams psqNeg resultNeg)
-sequentialTypeCheck ps prover signtr contxt ((text,nodes):rests) = 
-  SentenceAndParseTrees text $ 
-    parallelM nodes $ \node -> 
-         let signtr' = L.nub $ (CCG.sig node) ++ signtr
-             tcQuery = UDTT.TypeInferQuery signtr' contxt (CCG.sem node)
-             tcQuery' = UDTT.Judgment signtr' contxt (CCG.sem node) DTT.Type
-         in ParseTreeAndFelicityChecks node signtr' tcQuery' $ 
-              let tiDiagrams = TY.typeInfer prover (CP.verbose ps) tcQuery
-                  tcDiagrams = takeNbest (CP.nTypeCheck ps) $ do
-                    tiDiagram <- tiDiagrams
-                    guard $ case DTT.typ (Tree.node tiDiagram) of
-                              DTT.Type -> True
-                              DTT.Kind -> True
-                              _ -> False
-                    return tiDiagram
-              in parallelM tcDiagrams $ \tcDiagram -> 
-                   let contxt' = (DTT.trm $ Tree.node tcDiagram):contxt
-                   in (tcDiagram, sequentialTypeCheck ps prover signtr' contxt' rests)
+sequentialTypeCheck ps prover signtr contxt ((text,nodes):rests) =
+  SentenceAndParseTrees text $
+    parallelM nodes $ \node ->
+      let (signtr', tcQuery, tcDiagrams) = typeCheckOneSentence ps prover signtr contxt node
+      in ParseTreeAndFelicityChecks node signtr' tcQuery $
+           parallelM tcDiagrams $ \tcDiagram ->
+             let contxt' = (DTT.trm $ Tree.node tcDiagram):contxt
+             in (tcDiagram, sequentialTypeCheck ps prover signtr' contxt' rests)
 
 -- | Take n element from the top of the list.
 -- | If n < 0, it returns all the elements.
