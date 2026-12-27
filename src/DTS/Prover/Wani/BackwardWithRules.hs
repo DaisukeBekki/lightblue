@@ -163,8 +163,8 @@ applyAllProofPolicy WB.OneProof _ = False
 -- | 1. prepare debug output
 -- | 2. 
 
-deduceWithSubGoalset :: WB.SubGoalSet -> WB.Depth -> WB.Setting -> WB.Result -> IO WB.Result
-deduceWithSubGoalset (WB.SubGoalSet rule maybeTree subgoals dSide) depth setting resultDef = 
+deduceWithSubGoalset :: M.Maybe (UDT.Tree QT.DTTrule A.AJudgment -> Bool) -> WB.SubGoalSet -> WB.Depth -> WB.Setting -> WB.Result -> IO WB.Result
+deduceWithSubGoalset stopOn (WB.SubGoalSet rule maybeTree subgoals dSide) depth setting resultDef = 
     --deduceWithAntecedentsAndSubGoal :: Subgoal -> [WB.Result] -> IO [[WB.Result]]
     let deduceWithAntecedentsAndSubGoal subgoal results= 
             case subgoalToGoalWithAntecedents results subgoal depth setting of
@@ -179,8 +179,21 @@ deduceWithSubGoalset (WB.SubGoalSet rule maybeTree subgoals dSide) depth setting
                 M.Nothing -> return []
         -- deduceWithAntecedentsetAndSubGoal :: IO [[WB.Result]] -> Subgoal -> IO [[WB.Result]]
         deduceWithAntecedentsetAndSubGoal resultsetIOs subgoal = resultsetIOs >>= \resultset -> foldMap (deduceWithAntecedentsAndSubGoal subgoal) resultset
+        -- Same combinations in the same order as the fold, but depth first, so that
+        -- the search can stop once one of them proves the goal.
+        untilProved proves [] results =
+            let resultset = reverse (init results)
+            in return (any proves (WB.trees $ constructResultWithResultsets rule maybeTree [resultset] dSide setting resultDef), [resultset])
+        untilProved proves (subgoal:rest) results =
+            deduceWithAntecedentsAndSubGoal subgoal results >>= collect
+          where
+            collect [] = return (False, [])
+            collect (r:rs) = untilProved proves rest r >>= \(found, sets) ->
+              if found then return (True, sets) else fmap (sets ++) <$> collect rs
         resultsetIO = (if depth < WB.debug setting then (D.trace (L.replicate (2*depth) ' ' ++ "with " ++ (show rule) ++ ", want to prove "  ++ (show subgoals)) ) else id) $
-            foldl deduceWithAntecedentsetAndSubGoal (return [[resultDef]]) subgoals >>= \resultset' -> return (map (reverse . init) resultset')
+            case stopOn of
+              M.Nothing -> foldl deduceWithAntecedentsetAndSubGoal (return [[resultDef]]) subgoals >>= \resultset' -> return (map (reverse . init) resultset')
+              M.Just proves -> snd <$> untilProved proves subgoals [resultDef]
     in 
       resultsetIO >>= \resultset -> return $ constructResultWithResultsets rule maybeTree resultset dSide setting resultDef
 
@@ -209,6 +222,12 @@ provesGoal justTerm arrowType tree =
   in maybe True (\term -> (A.arrowNotat . A.betaReduce) term' == (A.arrowNotat . A.betaReduce) term) justTerm
      && (A.arrowNotat . A.betaReduce) type' == (A.arrowNotat . A.betaReduce) arrowType
 
+-- | A goal that needs all proofs must try every combination of subgoal proofs.
+stopOnProof :: WB.Setting -> M.Maybe A.Arrowterm -> A.Arrowterm -> M.Maybe (UDT.Tree QT.DTTrule A.AJudgment -> Bool)
+stopOnProof setting justTerm arrowType
+  | WB.allProof (WB.sStatus setting) = M.Nothing
+  | otherwise = M.Just (provesGoal justTerm arrowType)
+
 deduceWithSubGoalsetsSequential :: [WB.SubGoalSet] -> WB.Depth -> WB.Setting -> WB.Result -> M.Maybe A.Arrowterm -> A.Arrowterm -> IO WB.Result
 deduceWithSubGoalsetsSequential subgoalsets depth setting resultDef justTerm arrowType = 
     (foldl
@@ -216,7 +235,7 @@ deduceWithSubGoalsetsSequential subgoalsets depth setting resultDef justTerm arr
           rsIO >>= \rs ->
             if (WB.allProof (WB.sStatus setting)) || not (any (provesGoal justTerm arrowType) $ WB.trees rs)
                 then 
-                  (deduceWithSubGoalset subgoalset depth setting{WB.sStatus = (WB.mergeStatus (WB.rStatus rs) WB.statusDef){WB.allProof = WB.allProof $ WB.sStatus setting}} resultDef)
+                  (deduceWithSubGoalset (stopOnProof setting justTerm arrowType) subgoalset depth setting{WB.sStatus = (WB.mergeStatus (WB.rStatus rs) WB.statusDef){WB.allProof = WB.allProof $ WB.sStatus setting}} resultDef)
                     >>= \result -> return $ WB.mergeResult rs result
                 else return rs
         )
@@ -231,7 +250,7 @@ deduceWithSubGoalsetsConcurrent subgoalsets depth setting resultDef justTerm arr
 
     let worker subgoalset = readIORef stopRef >>= \stop ->
           if (stop && (not $ WB.allProof (WB.sStatus setting))) then pure () else
-              readIORef resultRef >>= \current ->  (deduceWithSubGoalset subgoalset depth setting{WB.sStatus = (WB.mergeStatus (WB.rStatus current) WB.statusDef){WB.allProof = WB.allProof $ WB.sStatus setting}} resultDef)
+              readIORef resultRef >>= \current ->  (deduceWithSubGoalset (stopOnProof setting justTerm arrowType) subgoalset depth setting{WB.sStatus = (WB.mergeStatus (WB.rStatus current) WB.statusDef){WB.allProof = WB.allProof $ WB.sStatus setting}} resultDef)
                 >>= \result ->
                   atomicModifyIORef' resultRef (\rs ->
                     let merged = WB.mergeResult rs result
