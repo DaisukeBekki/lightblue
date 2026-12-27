@@ -15,7 +15,7 @@ import ListT (toList)
 import qualified DTS.DTTdeBruijn as D
 import qualified DTS.UDTTdeBruijn as U
 import qualified DTS.UDTTwithName as V
-import DTS.QueryTypes (defaultProofSearchSetting)
+import DTS.QueryTypes (defaultProofSearchSetting, ProofScope(..))
 import DTS.TypeChecker (typeCheck, nullProver)
 
 main :: IO()
@@ -45,7 +45,7 @@ main = do
         -- | Preterm DTT
         , U.typ = D.Type
         }
-  tcResults <- toList $ typeCheck (nullProver defaultProofSearchSetting) False tcq
+  tcResults <- toList $ typeCheck (nullProver defaultProofSearchSetting AllProof) False tcq
   putStrLn $ headerOf HTML
   T.putStrLn $ T.concat ["Type check: ", startMathML, toMathML tcq, endMathML]
   forM_ tcResults $ \tcResult -> do

@@ -18,7 +18,7 @@ main = do
       base = [("q",ety),("p",ety)]
       goalA = D.App (D.Con "p") (D.Proj D.Fst (D.Con "a"))  -- p(π1 a)
       goalB = D.App (D.Con "q") (D.Proj D.Fst (D.Con "b"))  -- q(π1 b)
-      prover = W.prove' QT.defaultProofSearchSetting
+      prover = W.prove' QT.defaultProofSearchSetting QT.AllProof
       cases = [ ("[b,a,q,p] ⊢ p(π1 a)", [("b",qb),("a",pa)] ++ base, goalA)
               , ("[b,a,q,p] ⊢ q(π1 b)", [("b",qb),("a",pa)] ++ base, goalB)
               , ("[a,b,q,p] ⊢ p(π1 a)", [("a",pa),("b",qb)] ++ base, goalA)
