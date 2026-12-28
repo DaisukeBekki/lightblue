@@ -210,9 +210,9 @@ optionParser =
       <> metavar "INT" )
     <*> option auto 
       ( long "maxtime"
-      <> help "Set the maximum search time in proof search"
+      <> help "Set the maximum search time in proof search (in milliseconds)"
       <> showDefault
-      <> value 100000
+      <> value 3000
       <> metavar "INT" )
     <*> switch 
       ( long "noTypeCheck"
