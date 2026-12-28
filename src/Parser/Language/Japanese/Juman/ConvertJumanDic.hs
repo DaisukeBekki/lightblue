@@ -10,7 +10,7 @@ module Parser.Language.Japanese.Juman.ConvertJumanDic (
   ) where
 
 import System.FilePath ((</>))           --filepath
-import Control.Monad (forM)              --base
+import Control.Monad (forM,guard)              --base
 import qualified Data.Map as M           --base
 import qualified Data.List as L          --base
 import qualified System.Environment as E --base
@@ -82,21 +82,30 @@ degradeScore :: [(T.Text,T.Text)] -> [(T.Text,Integer)]
 degradeScore midashigoList = degradeScoreLoop 0 midashigoList
   where degradeScoreLoop i ml = case ml of
           [] -> []
-          ((midashigo,score):ms) -> let scoreInR = 120 - 2 * (read (T.unpack score)::Integer) in -- 1.0なら100, 1.6なら88
-                                    (midashigo, scoreInR - i):(degradeScoreLoop 1 ms)
+          ((midashigo,score):ms) -> let scoreInR = 109 - 1 * (read (T.unpack score)::Integer) in -- 1.0なら99, 1.6なら93
+                                    (midashigo, scoreInR - i):(degradeScoreLoop 2 ms)
 --                                    (midashigo, scoreInR - i):(degradeScoreLoop (i+1) ms)
 
 -- | The function to search and find a caseframe (from jumancaseframes) 
 --   with respect to the (midashigo, daihyo) pair.
-findCaseFrame :: T.Text -> [T.Text] -> T.Text
+findCaseFrame :: T.Text      -- ^ 代表表記
+                 -> [T.Text] -- ^ A list of a data of the form "する/する	ガト#ガヲ#ガニト#ガ#ガヲニト#ガニ#ガヲニ"
+                 -> T.Text
 findCaseFrame daihyo jumancaseframes =
-  let filteredList = filter (\l -> let midashigolist = (T.split (=='/') $ head l) in daihyo `elem` midashigolist) $ map (T.split (=='\t')) jumancaseframes in
+  let filteredList = filter (\l -> let midashigolist = (T.split (=='/') $ head l) in -- ^ e.g. ["走る","はしる"]
+                                   daihyo `elem` midashigolist)
+                                   $ map (T.split (=='\t')) jumancaseframes in
   if filteredList == []
     then T.empty
-    else T.intercalate "#" $ filter (\l -> length (T.split (==',') l) < 4) $ distillList $ concat $ concat $ map (map (T.split (=='#'))) $ map tail $ filteredList
-         -- ここでは単にfilteredListのheadを取るのではなしに、一度#でばらして、全部集めてリストを作り、
-         -- それをdistillListで「漉す」作業をしたものを、KawaharaFrame.txtに登録している。
+    else T.intercalate "#" $ distillList $ do
+                                           cfsline <- filteredList 
+                                           cf <- T.split (=='#') $ head $ tail cfsline
+                                           guard (T.length cf <= 4)
+                                           return cf
+    -- ここでは単にfilteredListのheadを取るのではなしに、一度#でばらして、全部集めてリストを作り、    
+    -- distillListで「漉す」作業をしたものを、KawaharaFrame.txtに登録している。
 
+-- | リストから重複要素を削除
 distillList :: Eq a => [a] -> [a]
 distillList list = distillListLoop list [] 
   where distillListLoop from to = case from of
@@ -124,13 +133,17 @@ blackList = [
   --("彼女","名詞:普通名詞"),
   ("く","動詞:カ変動詞"),
   ("来","動詞:カ変動詞来"),
+  ("やってく","動詞:カ変動詞"),
   ("おはしま","動詞:子音動詞サ行"),
+  ("良","形容詞:イ形容詞イ段"),
+  ("い","形容詞:イ形容詞イ段"),
+  ("よ","形容詞:イ形容詞アウオ段"),
   ("異","名詞:普通名詞"),
   ("来","名詞:普通名詞"),
   ("進","名詞:普通名詞"),
   ("それ","名詞:普通名詞"),
   ("誰","名詞:普通名詞"),
-  ("ティエラデントロ","名詞:普通名詞"),
+  --("ティエラデントロ","名詞:普通名詞"),
   ("何","名詞:普通名詞"),
   ("なに","名詞:普通名詞"),
   ("どこ","名詞:普通名詞"),
@@ -139,7 +152,9 @@ blackList = [
   ("多分","副詞"),
   ("べた","副詞"),
   ("ぽい","副詞"),
-  ("やってく","動詞:カ変動詞"),
-  ("だ","名詞:普通名詞")
+  ("あまり","形容詞:ナ形容詞"),
+  ("とこ","名詞:副詞的名詞"),
+  ("はず","名詞:普通名詞"),
+  ("筈","名詞:普通名詞")
   ]
 

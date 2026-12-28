@@ -35,14 +35,34 @@ buildCaseFrame = do
   let entries = parse defaultParseOptions contents
       outputFilePath = (moduleDir config) </> (kyodaiCaseFrameFileName config)
   S.withFile outputFilePath S.WriteMode $ \h -> 
-    mapM_ (T.hPutStrLn h. (\(midashi,caselistlist) -> T.concat [midashi, "\t", T.intercalate "#" $ map (T.intercalate ",") caselistlist])) $ findEntry entries
+    mapM_ (T.hPutStrLn h . toText) $ findEntry entries
   stop <- Time.getCurrentTime
   let time = Time.diffUTCTime stop start
   S.hPutStrLn S.stderr $ "\nTotal Execution Time (buildCaseFrame): " ++ show time
 
 type Event = SAXEvent T.Text T.Text
-type CaseFrame = (T.Text,[[T.Text]])  -- ex. ("拡張",[[ヲ格,ガ格],[ニ格,ガ格]])
+type CaseFrame = (T.Text,[[T.Text]])  -- ex. ("拡張",[[ヲ格,ガ格],[ヲ格,ニ格,ガ格]])
 
+toText :: CaseFrame -> T.Text
+toText (midashi,caselistlist) = 
+  T.concat [
+    midashi, 
+    "\t", 
+    T.intercalate "#" $ map (abbrevCaseFrame T.empty) caselistlist
+    ]
+
+-- | ["ヲ格","ニ格","ガ格"] -> "ガニヲ"
+abbrevCaseFrame :: T.Text -> [T.Text] -> T.Text
+abbrevCaseFrame abbrev caselist = case caselist of
+  [] -> abbrev
+  (cf:cfs) | cf == "ガ格" -> abbrevCaseFrame (T.cons 'ガ' abbrev) cfs
+           | cf == "ヲ格" -> abbrevCaseFrame (T.cons 'ヲ' abbrev) cfs
+           | cf == "ニ格" -> abbrevCaseFrame (T.cons 'ニ' abbrev) cfs
+           | cf == "ト節" -> abbrevCaseFrame (T.cons 'ト' abbrev) cfs
+           | cf == "によって" -> abbrevCaseFrame (T.cons 'ヨ' abbrev) cfs
+           | otherwise -> abbrevCaseFrame abbrev cfs
+
+-- | SAX eventのリストから、CaseFrameのリストを得る。
 findEntry :: [Event] -> [CaseFrame]
 findEntry events = case events of
   [] -> []
@@ -89,7 +109,7 @@ findArgument events caselist headwords caselistlist = case events of
           return (freq,cas)) of
       Just (_,cas) ->
         case () of
-          _ | ("ノ格" `T.isPrefixOf` cas || cas `elem` ["ガ２","デ格","ヘ格","カラ格","マデ格","ヨリ格","について","にもとづいて","にあわせて","にくわえて","にとって","において","未格","無格","外の関係","修飾","時間"]) -> findArgument es caselist headwords caselistlist
+          _ | ("ノ格" `T.isPrefixOf` cas || cas `elem` ["ガ２","デ格","ヘ格","カラ格","マデ格","ヨリ格","について","にもとづいて","にあわせて","にくわえて","にとって","において","をめぐって","にならんで","未格","無格","外の関係","修飾","時間"]) -> findArgument es caselist headwords caselistlist
             | ("ト格" `T.isPrefixOf` cas) -> findComponent False False es caselist headwords caselistlist
             | otherwise -> findArgument es [cas:cl | cl<-caselist] headwords caselistlist
       Nothing -> findArgument es caselist headwords caselistlist

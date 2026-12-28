@@ -48,24 +48,21 @@ parseJumanDicList = do
 -- | Relative paths of Juman dictionaries (that lightblue uses for the construction of Lexicon)
 jumanDicList :: [FilePath] 
 jumanDicList = [ 
-    "basic/ContentW.dic",
-    "basic/Noun.hukusi.dic", -- (名詞 (副詞的名詞 ((読み とおり)(見出し語 通り とおり)(意味情報 "代表表記:通り/とおり"))))
-    "basic/Noun.koyuu.dic", -- (名詞 (人名 ((読み やまだ)(見出し語 山田)(意味情報 "人名:日本:姓:7:0.00607"))))
-    "basic/Onomatopoeia.dic",
-    "basic/Prefix.dic",
-    "basic/Suffix.dic",
-    "basic/Special.dic",
-    --"basic/Noun.suusi.dic"
-    --"basic/Postp.dic"   のエントリは MyLexicon.hs で別途定義
-    --"basic/Assert.dic"  は不要
-    --"basic/AuxV.dic"   のエントリは MyLexicon.hs で別途定義
-    --"basic/Demonstrative.dic" のエントリは要対応
-    "wik/Wikipedia.dic",
-    "wik_new/wiktionary.dic",
-    "wik_new/Wikipedia.dic",
-    "automatic/Auto.dic",
-    "automatic_new/Auto.dic",
-    "automatic_new/shingojijiyougo.merge.dic"
+    "dic/ContentW.dic",
+    "dic/Noun.hukusi.dic", -- (名詞 (副詞的名詞 ((読み とおり)(見出し語 通り とおり)(意味情報 "代表表記:通り/とおり"))))
+    "dic/Noun.koyuu.dic", -- (名詞 (人名 ((読み やまだ)(見出し語 山田)(意味情報 "人名:日本:姓:7:0.00607"))))
+    "dic/Prefix.dic",
+    "dic/Suffix.dic",
+    "dic/Special.dic",
+    "dic/Onomatopoeia.dic", -- Juman++にはないので注意
+    --"dic/Noun.suusi.dic",
+    --"dic/Postp.dic"   のエントリは MyLexicon.hs で別途定義
+    --"dic/Assert.dic"  は不要
+    --"dic/AuxV.dic"   のエントリは MyLexicon.hs で別途定義
+    --"dic/Demonstrative.dic" のエントリは要対応
+    "wiktionarydic/wiktionary.dic",
+    "wikipediadic/wikipedia.dic",
+    "autodic/Auto.dic"
     ]
 
 -- | Test program for parseJumanDicList
@@ -104,7 +101,7 @@ parseJumanLine jumanLine =
 
 wordParser :: Parser T.Text
 wordParser = do
-  word <- many1 letter
+  word <- many1 (try (letter <|> char '\"'))
   return $ T.pack word  
 
 yomiParser :: Parser T.Text
@@ -112,7 +109,7 @@ yomiParser = do
   string "(読み"
   space
   yomi <- mixedParser
-  char ')'
+  try (char ')' <|> do{space; _ <- mixedParser; char ')'}) -- wikipedia.dicでは、語尾が長音のものについて「読み」が二つ指定されていることがある
   return yomi
 
 midashigoListParser :: Parser [(T.Text,T.Text)]
