@@ -155,7 +155,7 @@ degradeScore :: [(T.Text,T.Text)] -> [(T.Text,Integer)]
 degradeScore midashigoList = degradeScoreLoop 0 midashigoList
   where degradeScoreLoop i ml = case ml of
           [] -> []
-          ((midashigo,score):ms) -> let scoreInR = 120 - 2 * (read (T.unpack score)::Integer) in -- 1.0なら100, 1.6なら88
+          ((midashigo,score):ms) -> let scoreInR = 119 - 2 * (read (T.unpack score)::Integer) in -- 1.0なら99, 1.6なら87
                                     (midashigo, scoreInR - i):(degradeScoreLoop 1 ms)
 --                                    (midashigo, scoreInR - i):(degradeScoreLoop (i+1) ms)
 

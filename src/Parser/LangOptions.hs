@@ -17,6 +17,7 @@ import qualified System.Environment as E --base
 import qualified Data.Char as C         --base
 import qualified Data.Text.Lazy as T    --text
 import qualified Data.Text.Lazy.IO as T --text
+import qualified Parser.Language.Japanese.Juman.Dictionary as JD --lightblue
 import qualified Parser.CCG as CCG      --lightblue
 import Parser.Language (LangOptions(..)) --lightblue
 import qualified Parser.Language.Japanese.Juman.Resident as RS  --lightblue
@@ -27,7 +28,7 @@ import qualified Parser.Language.Japanese.MyLexicon as JLEX
 defaultJpOptions :: IO LangOptions
 defaultJpOptions = do
   lightbluepath <- E.getEnv "LIGHTBLUE"
-  jumandicData <- T.readFile $ lightbluepath ++ "src/Parser/Language/Japanese/Juman/Juman.dic"
+  jumandicData <- JD.loadJumanDic $ lightbluepath ++ "src/Parser/Language/Japanese/Juman/Juman.dic"
   return $ JpOptions {
     existDelimiter = False
     , symbolsToIgnore = "！？!?…◎○●▲△▼▽■□◆◇★☆※†‡"
@@ -36,7 +37,7 @@ defaultJpOptions = do
     , longestWordLength = 23
     , baseLexicon = JLEX.myLexicon
     , emptyCategories = JLEX.emptyCategories
-    , jumanDic = map (T.split (=='\t')) $ T.lines jumandicData
+    , jumanDic = jumandicData
     , morphaName = RS.JUMANPP
     , morphAnalyzer = \s -> RS.withAnalyzer RS.JUMANPP (\an -> RS.analyze an s) -- starts JUMAN++ for each sentence
     , nodeFilterBuilder = \_ _ -> return (\_ _ -> id)

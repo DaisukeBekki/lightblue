@@ -90,6 +90,7 @@ library:
   - Parser.Language.Japanese.Juman.CompoundNouns
   - Parser.Language.Japanese.Juman.Resident
   - Parser.Language.Japanese.Juman.ParseJumanDic
+  - Parser.Language.Japanese.Juman.Dictionary
   - Parser.Language.Japanese.Juman.ParseCaseFrame
   - Parser.Language.Japanese.Juman.ConvertJumanDic
   - Parser.Language.Japanese.Filter
@@ -145,4 +146,9 @@ tests:
     source-dirs:  test/Wani
     main:         testSigmaForward.hs
     ghc-options:  [-threaded, -rtsopts, -with-rtsopts=-N]
+    dependencies: lightblue
+  jumanDictionary:
+    source-dirs:  test/Juman
+    main:         testJumanDictionary.hs
+    ghc-options:  [-rtsopts]
     dependencies: lightblue

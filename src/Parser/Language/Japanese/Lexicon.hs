@@ -21,6 +21,7 @@ module Parser.Language.Japanese.Lexicon (
 import Prelude hiding (id)
 import qualified Data.Char as C          --base
 import qualified System.Environment as E --base
+import qualified Parser.Language.Japanese.Juman.Dictionary as JD --lightblue
 import qualified Data.Text.Lazy as T     --text
 import qualified Data.Text.Lazy.IO as T  --text
 import qualified Data.List as L          -- base
@@ -50,7 +51,7 @@ type Token = T.Text
 setupLexicon :: LangOptions -> T.Text -> [KW.KWJAData] -> IO ([Token], LexicalItems)
 setupLexicon langOptions sentence' analysis = do
   --  1. Setting up lexical items provided by JUMAN++
-  let jumandicFiltered = filter (\l -> (head l) `T.isInfixOf` sentence') (jumanDic langOptions)
+  let jumandicFiltered = JD.lookupJumanDic (jumanDic langOptions) (fromIntegral $ longestWordLength langOptions) sentence'
       (jumandicParsed,(cn,pn)) = L.foldl' parseJumanLine ([],(M.empty,M.empty)) $ jumandicFiltered
   --  2. Setting up private lexicon
   let mylexiconFiltered = filter (\l -> T.isInfixOf (pf l) sentence') (baseLexicon langOptions)

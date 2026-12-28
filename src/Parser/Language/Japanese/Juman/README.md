@@ -56,5 +56,7 @@ representative form and reading), the first one in `jumanDicList`
 - `ParseCaseFrame.hs`: the case frame data (XML) to `KNPframe.txt`
 - `ParseJumanDic.hs`: the parser of the Juman dictionary files, and the list of the files that are read
 - `ConvertJumanDic.hs`: the Juman dictionary files and `KNPframe.txt` to `Juman.dic`
+- `Dictionary.hs`: `Juman.dic` in memory, and the search for the entries whose headword occurs in a sentence
+  (a binary search, which relies on the order of the lines; `stack test lightblue:test:jumanDictionary` checks the order)
 
 `KNPframe.txt` is an intermediate file; lightblue does not read it.
