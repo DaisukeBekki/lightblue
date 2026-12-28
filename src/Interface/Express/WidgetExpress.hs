@@ -125,7 +125,7 @@ widgetizeDepth setting depth node = case Parser.CCG.daughters node of
                           <td>
                             <math xmlns='http://www.w3.org/1998/Math/MathML'>^{widgetizeWith setting $ sem node}
               <div id=#{id}layerB style=#{styleB} class=#{classB}>
-                <table border="2" rules="rows" cellpadding="5" border="3px solid #808080">
+                <table border="1" rules="rows" frame="void" cellpadding="5">
                   <tr>
                     <td align="center" bgcolor="#002b5c" style="color: #ffffff;">^{widgetizeWith setting $ pf node}
                   <tr>

@@ -1,9 +1,26 @@
 /* Inference grid and related controls */
 #inference-grid
   display: grid
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr))
+  grid-template-columns: minmax(0, 1fr)
   gap: 12px
   padding: 12px
+
+/* The status bar (precompute status, cat/sem toggles, shutdown) stays at the top */
+#inf-precompute-status
+  position: sticky
+  top: 0
+  z-index: 5
+.inf-status-right
+  display: inline-flex
+  align-items: center
+  gap: 12px
+.inf-status-right .btn-shutdown
+  margin-left: 0
+/* cat/sem toggles: the columns are replaced every refresh, so hide by the root class */
+#inference-view.hidden-cat .cathide
+  display: none
+#inference-view.hidden-sem .semhide
+  display: none
 
 .inf-controls
   padding: 8px 12px
@@ -89,8 +106,8 @@
   background: #fff
   display: flex
   flex-direction: column
-  height: 100vh
-  height: 100dvh
+  max-height: 90vh
+  max-height: 90dvh
   overflow: hidden
 .inf-col-head
   position: sticky
@@ -120,6 +137,7 @@
   margin-left: 8px
 .inf-col-body
   flex: 1
+  min-height: 0
   overflow: auto
   padding: 8px 10px
 .inf-node-item
