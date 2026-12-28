@@ -1,11 +1,18 @@
 {-# OPTIONS -Wall -fno-warn-unused-do-bind #-}
 
 {-|
+Module      : Parser.Language.Japanese.Juman.ParseJumanDic
+AI-policy   : mixed
+
 Parsers for Juman dictionary files
 -}
 
 module Parser.Language.Japanese.Juman.ParseJumanDic (
   JumanWordContainer(..)
+  , JumanDataSet(..)
+  , jumanDicList
+  , jumanDicPath
+  , dicSourceName
   , parseJumanDicList
   , parseJumanFile
   , dryRun
@@ -20,7 +27,6 @@ import qualified Data.Text as T    --text
 import qualified Data.Text.IO as T --text
 import Text.Parsec                 --parsec
 import Text.Parsec.Text            --parsec
-import Parser.Language.Japanese.Juman.Config (Config(..),fetchConfig) --lightblue
 
 -- | "JumanWordContainer" is a type for containing a juman word,
 -- |  in the format:
@@ -34,42 +40,91 @@ data JumanWordContainer =
   | ParseError String T.Text
     deriving (Eq,Show)
 
--- | Return a parsed data structure of Juman dictionalies
-parseJumanDicList :: IO [(FilePath,JumanWordContainer)]
-parseJumanDicList = do
-  config <- fetchConfig
-  jwcs <- forM jumanDicList $ \relPath -> do
+-- | @AI-generated
+--
+-- The two sets of Juman dictionary files that are merged into Juman.dic.
+data JumanDataSet =
+  JumanPP    -- ^ The dictionary of JUMAN++ (jumanpp-dic-20160401): dic/, wiktionarydic/, wikipediadic/, autodic/
+  | JumanDic -- ^ The dictionary of JUMAN with the automatically acquired entries: basic/, wik/, wik_new/, automatic/, automatic_new/
+  deriving (Eq,Show)
+
+-- | @AI-generated
+--
+-- The path of a dictionary file, given the directories of the two data sets.
+jumanDicPath :: FilePath    -- ^ The directory of 'JumanPP'
+                -> FilePath -- ^ The directory of 'JumanDic'
+                -> (JumanDataSet,FilePath)
+                -> FilePath
+jumanDicPath jumanppDir jumanDir (dataSet,relPath) = case dataSet of
+  JumanPP  -> jumanppDir </> relPath
+  JumanDic -> jumanDir </> relPath
+
+-- | @AI-generated
+--
+-- The name of a dictionary file as it is written in the source column of Juman.dic:
+-- the file name without ".dic", "Wikipedia" being written as "wikipedia"
+-- so that the two data sets agree.
+dicSourceName :: FilePath -> FilePath
+dicSourceName relPath = case takeBaseName relPath of
+  "Wikipedia" -> "wikipedia"
+  name -> name
+
+-- | @AI-generated
+--
+-- Return a parsed data structure of Juman dictionalies
+parseJumanDicList :: FilePath    -- ^ The directory of 'JumanPP'
+                     -> FilePath -- ^ The directory of 'JumanDic'
+                     -> IO [(FilePath,JumanWordContainer)]
+parseJumanDicList jumanppDir jumanDir = do
+  jwcs <- forM jumanDicList $ \dic@(_,relPath) -> do
             S.hPutStrLn S.stderr $ "  Processing: " ++ relPath
-            jwc <- parseJumanFile $ jumanDicDir config </> relPath
-            let fileName = takeBaseName relPath
-            return $ map (\j -> (fileName, j)) jwc
+            jwc <- parseJumanFile $ jumanDicPath jumanppDir jumanDir dic
+            return $ map (\j -> (dicSourceName relPath, j)) jwc
   return $ concat jwcs
 
 -- | Relative paths of Juman dictionaries (that lightblue uses for the construction of Lexicon)
-jumanDicList :: [FilePath] 
+-- | When two entries are the same, the one that comes first in this list is kept:
+-- | the basic dictionaries come first, then Wiktionary, Wikipedia, the automatically
+-- | acquired entries and the new words, and 'JumanPP' comes before 'JumanDic' in each of them.
+jumanDicList :: [(JumanDataSet,FilePath)] 
 jumanDicList = [ 
-    "dic/ContentW.dic",
-    "dic/Noun.hukusi.dic", -- (名詞 (副詞的名詞 ((読み とおり)(見出し語 通り とおり)(意味情報 "代表表記:通り/とおり"))))
-    "dic/Noun.koyuu.dic", -- (名詞 (人名 ((読み やまだ)(見出し語 山田)(意味情報 "人名:日本:姓:7:0.00607"))))
-    "dic/Prefix.dic",
-    "dic/Suffix.dic",
-    "dic/Special.dic",
-    "dic/Onomatopoeia.dic", -- Juman++にはないので注意
+    (JumanPP,  "dic/ContentW.dic"),
+    (JumanDic, "basic/ContentW.dic"),
+    (JumanPP,  "dic/Noun.hukusi.dic"), -- (名詞 (副詞的名詞 ((読み とおり)(見出し語 通り とおり)(意味情報 "代表表記:通り/とおり"))))
+    (JumanDic, "basic/Noun.hukusi.dic"),
+    (JumanPP,  "dic/Noun.koyuu.dic"), -- (名詞 (人名 ((読み やまだ)(見出し語 山田)(意味情報 "人名:日本:姓:7:0.00607"))))
+    (JumanDic, "basic/Noun.koyuu.dic"),
+    (JumanPP,  "dic/Prefix.dic"),
+    (JumanDic, "basic/Prefix.dic"),
+    (JumanPP,  "dic/Suffix.dic"),
+    (JumanDic, "basic/Suffix.dic"),
+    (JumanPP,  "dic/Special.dic"),
+    (JumanDic, "basic/Special.dic"),
+    (JumanPP,  "dic/Onomatopoeia.dic"), -- Juman++にはないので注意
+    (JumanDic, "basic/Onomatopoeia.dic"),
     --"dic/Noun.suusi.dic",
     --"dic/Postp.dic"   のエントリは MyLexicon.hs で別途定義
     --"dic/Assert.dic"  は不要
     --"dic/AuxV.dic"   のエントリは MyLexicon.hs で別途定義
     --"dic/Demonstrative.dic" のエントリは要対応
-    "wiktionarydic/wiktionary.dic",
-    "wikipediadic/wikipedia.dic",
-    "autodic/Auto.dic"
+    (JumanPP,  "wiktionarydic/wiktionary.dic"),
+    (JumanDic, "wik_new/wiktionary.dic"),
+    (JumanPP,  "wikipediadic/wikipedia.dic"),
+    (JumanDic, "wik/Wikipedia.dic"),
+    (JumanDic, "wik_new/Wikipedia.dic"),
+    (JumanPP,  "autodic/Auto.dic"),
+    (JumanDic, "automatic/Auto.dic"),
+    (JumanDic, "automatic_new/Auto.dic"),
+    (JumanDic, "automatic_new/shingojijiyougo.merge.dic")
     ]
 
 -- | Test program for parseJumanDicList
-dryRun :: IO()
-dryRun = do
+dryRun :: FilePath    -- ^ The directory of 'JumanPP'
+          -> FilePath -- ^ The directory of 'JumanDic'
+          -> IO()
+dryRun jumanppDir jumanDir = do
   putStrLn "\ndry-running parseJumanDicList:"
-  jfc <- parseJumanDicList
+  jfc <- parseJumanDicList jumanppDir jumanDir
   forM_ jfc $ \(_,j) -> case j of
                           ParseError string text -> (do; putStrLn string; T.putStrLn text)
                           _ -> return ()

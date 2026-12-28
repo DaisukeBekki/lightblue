@@ -1,49 +1,102 @@
 {-|
-Juman辞書ファイルをlightblueの辞書ファイルに変換する
-Usage: main > ../Juman.dic
-Juman.dic: 応	11	動詞:ザ変動詞	応ずる	ContentW.dic
-           おう	11	動詞:ザ変動詞	応ずる	ContentW.dic
+Module      : Parser.Language.Japanese.Juman.ConvertJumanDic
+AI-policy   : mixed
+
+Juman辞書ファイルをlightblueの辞書ファイルに変換し、標準出力に書く
+Juman.dic: 応	98	動詞:ザ変動詞	応ずる	おうずる	ContentW	ガニ
 -}
 
 module Parser.Language.Japanese.Juman.ConvertJumanDic (
   buildJumanLexicon
   ) where
 
-import System.FilePath ((</>))           --filepath
-import Control.Monad (forM,guard)              --base
-import qualified Data.Map as M           --base
+import Control.Monad (forM_,unless)      --base
+import Data.IORef (newIORef,readIORef,writeIORef,modifyIORef') --base
+import qualified Data.Map as M           --containers
+import qualified Data.Set as Set         --containers
 import qualified Data.List as L          --base
-import qualified System.Environment as E --base
 import qualified Data.Maybe as Maybe     --base
 import qualified Data.Text as T          --text
 import qualified Data.Text.IO as T       --text
 import qualified System.IO as S          --base
 import qualified Data.Time as Time       --time
-import Parser.Language.Japanese.Juman.ParseJumanDic (JumanWordContainer(..),parseJumanDicList)
-import Parser.Language.Japanese.Juman.Config (Config(..),fetchConfig)
+import Parser.Language.Japanese.Juman.ParseJumanDic (JumanWordContainer(..),jumanDicList,jumanDicPath,dicSourceName,parseJumanFile)
 
 
-buildJumanLexicon :: IO()
-buildJumanLexicon = do
+-- | @AI-generated
+--
+-- Converts the Juman dictionary files of the two data sets (see 'jumanDicList')
+-- and writes the entries to the standard output. Progress is reported on the standard error.
+--
+-- Two entries are the same when their headword, part of speech, representative form
+-- and reading agree; only the first of them is written.
+buildJumanLexicon :: FilePath    -- ^ The case frames, as written by buildCaseFrame
+                     -> FilePath -- ^ The directory of JumanPP (jumanpp-dic-20160401)
+                     -> FilePath -- ^ The directory of JumanDic
+                     -> IO()
+buildJumanLexicon caseFrameFilePath jumanppDir jumanDir = do
   start <- Time.getCurrentTime
-  config <- fetchConfig
-  let kyodaiCaseFrameFilePath = (moduleDir config) </> (kyodaiCaseFrameFileName config)
-      jumanDicFilePath        = (moduleDir config) </> (jumanDicFileName config)
-  jumanCaseFrames <- T.lines <$> T.readFile kyodaiCaseFrameFilePath -- ^ Juman case frames (splitted into a list of Text)
-  S.hPutStrLn S.stderr "\nKyodai Case Frame loaded.\n\nParsing Juman dictionary..."
-  jwcs <- parseJumanDicList -- :: [(FilePath,JWC)]
-  S.withFile jumanDicFilePath S.WriteMode $ \h -> 
-    mapM_ (mapM_ (T.hPutStrLn h) . uncurry (encodeJWC jumanCaseFrames)) jwcs
+  caseFrames <- (caseFrameMap . T.lines) <$> T.readFile caseFrameFilePath
+  S.hPutStrLn S.stderr $ "Case frames loaded: " ++ show (M.size caseFrames) ++ " keys.\nParsing Juman dictionary..."
+  seen <- newIORef Set.empty
+  forM_ jumanDicList $ \dic@(_,relPath) -> do
+    jwcs <- parseJumanFile $ jumanDicPath jumanppDir jumanDir dic
+    written <- newIORef (0::Int)
+    duplicates <- newIORef (0::Int)
+    errors <- newIORef (0::Int)
+    forM_ jwcs $ \jwc -> do
+      case jwc of
+        ParseError _ _ -> modifyIORef' errors (+1)
+        _ -> return ()
+      forM_ (encodeJWC caseFrames (dicSourceName relPath) jwc) $ \entry -> do
+        let key = entryKey entry
+        keys <- readIORef seen
+        if key `Set.member` keys
+          then modifyIORef' duplicates (+1)
+          else do
+            writeIORef seen $! Set.insert key keys
+            modifyIORef' written (+1)
+            T.putStrLn entry
+    w <- readIORef written
+    d <- readIORef duplicates
+    e <- readIORef errors
+    S.hPutStrLn S.stderr $ "  " ++ relPath ++ ": " ++ show w ++ " entries written, "
+                           ++ show d ++ " duplicates dropped, " ++ show e ++ " lines not parsed"
+    unless (e == 0) $ forM_ [(err,line) | ParseError err line <- jwcs] $ \(err,line) -> do
+      S.hPutStrLn S.stderr $ "    " ++ concatMap (\ch -> if ch == '\n' then " " else [ch]) err
+      T.hPutStrLn S.stderr $ T.append "    " line
   stop <- Time.getCurrentTime
   let time = Time.diffUTCTime stop start
   S.hPutStrLn S.stderr $ "\nTotal Execution Time (buildJumanLexicon): " ++ show time
-  --where jumanFileName = T.intercalate "." $ init $ T.split (=='.') $ last $ T.split (=='/') $ T.pack jumanFilePath
+
+-- | @AI-generated
+--
+-- The part of an entry (a line of Juman.dic) by which two entries are judged to be the same:
+-- the headword, the part of speech, the representative form and the reading.
+entryKey :: T.Text -> T.Text
+entryKey entry = case T.split (=='\t') entry of
+  (midashigo:_:pos:daihyo:yomi:_) -> T.intercalate "\t" [midashigo,pos,daihyo,yomi]
+  _ -> entry
+
+-- | @AI-generated
+--
+-- Reads the lines of the case frame data ("走る/はしる	ガ#ガニ#ガヲ") into a map
+-- from each part of the key ("走る" and "はしる") to the case frames of all the lines
+-- whose key has that part, in the order of the lines.
+caseFrameMap :: [T.Text] -> M.Map T.Text [T.Text]
+caseFrameMap caseFrameLines = M.fromListWith (\new old -> old ++ new) $ do
+  line <- caseFrameLines
+  (key,frames) <- case T.split (=='\t') line of
+                    (key:frames:_) -> [(key,frames)]
+                    _ -> []
+  part <- L.nub $ T.split (=='/') key
+  return (part, T.split (=='#') frames)
 
 -- | This function returns a text encoding 
 --  (which is a format used in our Japanese parser as a lexical entry)
 --  of a given JumanWordContainer. Since a single JumanWordContainer may 
 --  contain multiple 'midashigo', it returns a list of thier encodings.
-encodeJWC :: [T.Text] -> FilePath -> JumanWordContainer -> [T.Text]
+encodeJWC :: M.Map T.Text [T.Text] -> FilePath -> JumanWordContainer -> [T.Text]
 encodeJWC jumancaseframes source (JWC pos midashigoList yomi info) = 
   -- | If "info" does not contain the representative form (=代表表記), 
   -- | the first one of the "midashigoList" is used instead.
@@ -82,28 +135,21 @@ degradeScore :: [(T.Text,T.Text)] -> [(T.Text,Integer)]
 degradeScore midashigoList = degradeScoreLoop 0 midashigoList
   where degradeScoreLoop i ml = case ml of
           [] -> []
-          ((midashigo,score):ms) -> let scoreInR = 109 - 1 * (read (T.unpack score)::Integer) in -- 1.0なら99, 1.6なら93
-                                    (midashigo, scoreInR - i):(degradeScoreLoop 2 ms)
+          ((midashigo,score):ms) -> let scoreInR = 120 - 2 * (read (T.unpack score)::Integer) in -- 1.0なら100, 1.6なら88
+                                    (midashigo, scoreInR - i):(degradeScoreLoop 1 ms)
 --                                    (midashigo, scoreInR - i):(degradeScoreLoop (i+1) ms)
 
 -- | The function to search and find a caseframe (from jumancaseframes) 
 --   with respect to the (midashigo, daihyo) pair.
 findCaseFrame :: T.Text      -- ^ 代表表記
-                 -> [T.Text] -- ^ A list of a data of the form "する/する	ガト#ガヲ#ガニト#ガ#ガヲニト#ガニ#ガヲニ"
+                 -> M.Map T.Text [T.Text] -- ^ 格フレームデータ（caseFrameMap の値）。"する" -> ["ガト","ガヲ","ガニト",...]
                  -> T.Text
 findCaseFrame daihyo jumancaseframes =
-  let filteredList = filter (\l -> let midashigolist = (T.split (=='/') $ head l) in -- ^ e.g. ["走る","はしる"]
-                                   daihyo `elem` midashigolist)
-                                   $ map (T.split (=='\t')) jumancaseframes in
-  if filteredList == []
-    then T.empty
-    else T.intercalate "#" $ distillList $ do
-                                           cfsline <- filteredList 
-                                           cf <- T.split (=='#') $ head $ tail cfsline
-                                           guard (T.length cf <= 4)
-                                           return cf
-    -- ここでは単にfilteredListのheadを取るのではなしに、一度#でばらして、全部集めてリストを作り、    
-    -- distillListで「漉す」作業をしたものを、KawaharaFrame.txtに登録している。
+  case M.lookup daihyo jumancaseframes of
+    Nothing -> T.empty
+    Just cfs -> T.intercalate "#" $ distillList $ filter (\cf -> T.length cf <= 4) cfs
+    -- ここでは単に最初の行の格フレームを取るのではなしに、代表表記が一致する行の格フレームを全部集めてリストを作り、
+    -- distillListで「漉す」作業をしたものを、Juman.dicに登録している。
 
 -- | リストから重複要素を削除
 distillList :: Eq a => [a] -> [a]
@@ -143,7 +189,7 @@ blackList = [
   ("進","名詞:普通名詞"),
   ("それ","名詞:普通名詞"),
   ("誰","名詞:普通名詞"),
-  --("ティエラデントロ","名詞:普通名詞"),
+  ("ティエラデントロ","名詞:普通名詞"),
   ("何","名詞:普通名詞"),
   ("なに","名詞:普通名詞"),
   ("どこ","名詞:普通名詞"),
@@ -155,6 +201,7 @@ blackList = [
   ("あまり","形容詞:ナ形容詞"),
   ("とこ","名詞:副詞的名詞"),
   ("はず","名詞:普通名詞"),
-  ("筈","名詞:普通名詞")
+  ("筈","名詞:普通名詞"),
+  ("だ","名詞:普通名詞")
   ]
 
