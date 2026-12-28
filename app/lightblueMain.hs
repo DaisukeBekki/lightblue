@@ -4,6 +4,10 @@
 import Options.Applicative hiding (style) --optparse-applicative
 import Control.Applicative (optional)     --base
 import Control.Monad (forM, when)         --base
+import Control.Concurrent (newQSem, waitQSem, signalQSem) --base
+import Control.Concurrent.Async (async, wait) --async
+import Control.Exception (bracket, bracket_) --base
+import qualified System.Directory as D    --directory
 import Data.Char (toLower)
 import Data.Maybe (fromMaybe)               --base
 import ListT (toList)                     --list-t
@@ -50,7 +54,7 @@ data Options = Options Lang Command I.Style NLI.ProverName FilePath Int Int Int 
 
 data Command =
   Parse I.ParseOutput
-  | JSeM String Int
+  | JSeM String Int Int
   | Numeration 
   | Demo
   | Version
@@ -136,7 +140,7 @@ optionParser =
                  (progDesc "Local options: [-o|--output tree|postag] (The default values: -o tree)" ))
       <> command "jsem"
            (info jsemOptionParser
-                 (progDesc "Local options: [--jsemid <string>] [--nsample <int>] (The default values: --jsemid all --nsample -1)" ))
+                 (progDesc "Local options: [--jsemid <string>] [--nsample <int>] [--jobs <int>] (The default values: --jsemid all --nsample -1 --jobs 1)" ))
       <> command "numeration"
            (info (pure Numeration)
                  (progDesc "Shows all the lexical items in each of the numeration for the inupt sentences." ))
@@ -294,6 +298,12 @@ jsemOptionParser = JSeM
       <> value (-1)
       <> metavar "INT"
       <> help "How many data to process")
+  <*> option auto
+    ( long "jobs"
+      <> showDefault
+      <> value 1
+      <> metavar "INT"
+      <> help "How many JSeM problems to process in parallel (the output is printed in the original order)")
 
 -- debugOptionParser :: Parser Command
 -- debugOptionParser = Debug
@@ -382,7 +392,7 @@ lightblueMain (Options lang commands style proverName filepath beamW nParse nTyp
     --
     -- | JSeM command
     -- 
-    lightblueMainLocal (JSeM jsemID nSample) parseSetting contents = do
+    lightblueMainLocal (JSeM jsemID nSample jobs) parseSetting contents = do
       maybeOracle <- if enableOracle
                 then Just <$> Oracle.oracleBuilder mOracleEmbedding
                 else return Nothing
@@ -411,26 +421,47 @@ lightblueMain (Options lang commands style proverName filepath beamW nParse nTyp
               Express.showExpressInference displaySetting mExpressBrowser parseSetting prover [("dummy",DTT.Entity)] [] sentences
         _ -> do
           S.hPutStrLn handle $ I.headerOf style
-          pairs <- forM parsedJSeM'' $ \j -> do
-            let title = "JSeM-ID " ++ (StrictT.unpack $ J.jsem_id j)
-            S.putStr $ "[" ++ title ++ "] "
-            mapM_ StrictT.putStr $ J.premises j
-            S.putStr " ==> "
-            StrictT.putStrLn $ J.hypothesis j
-            S.putStr "\n"
-            let sentences = postpend (map T.fromStrict $ J.premises j) (T.fromStrict $ J.hypothesis j)
-            parseResult <- NLI.parseWithTypeCheck parseSetting prover [("dummy",DTT.Entity)] [] sentences
-            inferenceLabels <- PPR.printParseResult handle style 1 noTypeCheck False title parseResult
-            let groundTruth = J.jsemLabel2YesNo $ J.answer j
-                -- The labels are listed per reading (a choice of parse trees and type check diagrams).
-                -- The prediction is the first Yes or No in this order; Unk only if every reading yields Unk.
-                prediction = case inferenceLabels of
-                  [] -> J.Other
-                  _  -> case dropWhile (== J.Unk) inferenceLabels of
-                          [] -> J.Unk
-                          (decisiveLabel:_) -> decisiveLabel
-            S.putStrLn $ "\nPrediction: " ++ (show prediction) ++ "\nGround truth: " ++ (show groundTruth) ++ "\n"
-            return (prediction, groundTruth)
+          let -- | Process one JSeM problem, writing its output to the handle h.
+              processJSeM h j = do
+                let title = "JSeM-ID " ++ (StrictT.unpack $ J.jsem_id j)
+                S.hPutStr h $ "[" ++ title ++ "] "
+                mapM_ (StrictT.hPutStr h) $ J.premises j
+                S.hPutStr h " ==> "
+                StrictT.hPutStrLn h $ J.hypothesis j
+                S.hPutStr h "\n"
+                let sentences = postpend (map T.fromStrict $ J.premises j) (T.fromStrict $ J.hypothesis j)
+                parseResult <- NLI.parseWithTypeCheck parseSetting prover [("dummy",DTT.Entity)] [] sentences
+                inferenceLabels <- PPR.printParseResult h style 1 noTypeCheck False title parseResult
+                let groundTruth = J.jsemLabel2YesNo $ J.answer j
+                    -- The labels are listed per reading (a choice of parse trees and type check diagrams).
+                    -- The prediction is the first Yes or No in this order; Unk only if every reading yields Unk.
+                    prediction = case inferenceLabels of
+                      [] -> J.Other
+                      _  -> case dropWhile (== J.Unk) inferenceLabels of
+                              [] -> J.Unk
+                              (decisiveLabel:_) -> decisiveLabel
+                S.hPutStrLn h $ "\nPrediction: " ++ (show prediction) ++ "\nGround truth: " ++ (show groundTruth) ++ "\n"
+                return (prediction, groundTruth)
+          pairs <- if jobs <= 1
+            then forM parsedJSeM'' (processJSeM handle)
+            else do
+              -- | Process at most `jobs` problems at a time.  Each problem writes its output to a
+              -- | temporary file, which is copied to the handle in the original order of the problems.
+              sem <- newQSem jobs
+              tmpDir <- D.getTemporaryDirectory
+              workers <- forM parsedJSeM'' $ \j -> async $ bracket_ (waitQSem sem) (signalQSem sem) $
+                bracket (S.openTempFile tmpDir "lightblue-jsem.txt")
+                        (\(path,h) -> S.hClose h >> D.removeFile path)
+                        (\(path,h) -> do
+                           pair <- processJSeM h j
+                           S.hClose h
+                           output <- StrictT.readFile path
+                           return (output, pair))
+              forM workers $ \worker -> do
+                (output, pair) <- wait worker
+                StrictT.hPutStr handle output
+                S.hFlush handle
+                return pair
           T.putStrLn $ T.fromStrict $ NLP.showClassificationReport 5 pairs -- 5: the length of the labels shown in the confusion matrix (the former default)
           S.hPutStrLn handle $ I.footerOf style
     -- | 
