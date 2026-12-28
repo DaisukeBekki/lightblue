@@ -27,6 +27,7 @@ dist-newstyle
 
 # Python (virtual environments for KWJA etc.)
 .venv/
+.venv-oov/
 venv/
 .python-version
 __pycache__/

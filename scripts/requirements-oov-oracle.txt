@@ -1,0 +1,5 @@
+torch>=2.0
+transformers>=4.36
+numpy>=1.24
+fugashi>=1.3
+unidic-lite>=1.0.8

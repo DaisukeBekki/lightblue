@@ -62,6 +62,8 @@ $ scripts/fetch-oracle-embedding.sh
 If you keep the file elsewhere, give its path by `--oracleEmbedding <filepath>`.
 You do not need the file unless you specify `--enableOracle`.
 
+For out-of-vocabulary (OOV) lexical entailment via Japanese BERT + hyperbolic entailment cones (`--enableOovOracle`), see [docs/oov-oracle.md](docs/oov-oracle.md).
+
 ## Running lightblue
 ### Quick Start
 
