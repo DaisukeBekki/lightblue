@@ -36,14 +36,14 @@ module DTS.NaturalLanguageInference (
 import Control.Monad (join,guard,forM)    --base
 import Control.Monad.State (lift)         --mtl
 import Control.Monad.IO.Class (liftIO)    --base
-import Control.Parallel (par,pseq)        --base
+import Data.Functor ((<&>))               --base
 import Control.Concurrent.MVar (newMVar, modifyMVar) --base
 import qualified System.IO as S           --base
 import qualified Data.Char as C           --base
 import qualified Data.Text.Lazy as T      --text
 import qualified Data.Text.Lazy.IO as T   --text
 import qualified Data.List as L           --base
-import ListT (ListT(..),fromFoldable,toReverseList,null,uncons,cons) --list-t
+import ListT (ListT(..),fromFoldable,toReverseList,null,uncons) --list-t
 import qualified Parser.ChartParser as CP      --lightblue
 import qualified Parser.PartialParsing as Partial --lightblue
 import qualified Parser.CCG as CCG             --lightblue
@@ -186,10 +186,10 @@ sequentialTypeCheck ps prover signtr (typ:contxt) [] = -- ^ Context is given and
          in InferenceResults (QueryAndDiagrams psqPos resultPos) (QueryAndDiagrams psqNeg resultNeg)
 sequentialTypeCheck ps prover signtr contxt ((text,nodes):rests) =
   SentenceAndParseTrees text $
-    parallelM nodes $ \node ->
+    nodes <&> \node ->
       let (signtr', tcQuery, tcDiagrams) = typeCheckOneSentence ps (prover QT.AllProof) signtr contxt node
       in ParseTreeAndFelicityChecks node signtr' tcQuery $
-           parallelM tcDiagrams $ \tcDiagram ->
+           tcDiagrams <&> \tcDiagram ->
              let contxt' = (DTT.trm $ Tree.node tcDiagram):contxt
              in (tcDiagram, sequentialTypeCheck ps prover signtr' contxt' rests)
 
@@ -257,20 +257,3 @@ sequentialTypeCheckExpress ps prover signtr contxt ((text,nodes):rests) pickNode
                 let contxt' = (DTT.trm $ Tree.node tcDiagram):contxt
                 next <- sequentialTypeCheckExpress ps prover signtr' contxt' rests pickNode pickDiag
                 pure (tcDiagram, next)
-
-{-- Parallel processing --}
-
-parallelM :: ListT IO a -> (a -> b) -> ListT IO b
-parallelM lst f = join $ lift $ do
-  unc <- uncons lst -- Maybe (a, ListT IO a)
-  case unc of
-    Nothing -> return $ fromFoldable []
-    Just (x,mxs) -> return $ fx `par` mfxs `pseq` (cons fx mfxs)
-                    where fx   = f x
-                          mfxs = parallelM mxs f
-
-parallelFor :: [a] -> (a -> b) -> [b]
-parallelFor [] f = []
-parallelFor (x:xs) f = fx `par` fxs `pseq` (fx:fxs)
-  where fx = f x
-        fxs = parallelFor xs f
