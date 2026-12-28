@@ -47,6 +47,7 @@ data ParseSetting = ParseSetting {
   , beamWidth :: Int           -- ^ The beam width
   , nParse :: Int              -- ^ Show N-best parse trees for each sentence
   , nTypeCheck :: Int          -- ^ Show N-best type check diagram for each logical form
+  , proofScope :: QT.ProofScope -- ^ Proof search scope in inference: all (all proofs) or first (stop at the first proof)
   , nProof :: Int              -- ^ Show N-best proof diagram for each proof search
   , ifPurify :: Bool           -- ^ If True, apply purifyText to the input text before parsing
   , ifDebug :: Maybe (Int,Int) -- ^ Debug mode: If Just (i,j), dump parse result of (i,j). 

@@ -24,6 +24,7 @@ import qualified Parser.ChartParser as CP   --lightblue
 import qualified Parser.CCG as CCG --(Node, unaryRules, binaryRules, trinaryRules, isCONJ, cat, SimpleText)
 --import Parser.Language (jpOptions)
 import Parser.LangOptions (defaultJpOptions)
+import qualified DTS.QueryTypes as QT
 
 {- Partial Parsing -}
 
@@ -47,7 +48,7 @@ simpleParse' :: Maybe (Int,Int)   -- ^ Debug mode: If Just (i,j), dump parse res
             -> IO ([CCG.Node],CP.Chart)
 simpleParse' ifDebug beamW ifPurify filterNodes sentence = do
   langOptions <- defaultJpOptions
-  let ps = CP.ParseSetting langOptions beamW 1 1 1 ifPurify ifDebug True False
+  let ps = CP.ParseSetting langOptions beamW 1 1 QT.AllProof 1 ifPurify ifDebug True False
   chart <- CP.parse ps sentence
   case extractParseResult beamW chart of
     Full nodes -> return (nodes,chart)

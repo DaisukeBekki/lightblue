@@ -130,7 +130,7 @@ once action = do
 -- | If noInference = True, it does not execute inference.
 -- | The specification of this function reflects a view about what are entailments between texts,          
 -- | that is an interface problem between natural language semantics and logic
-parseWithTypeCheck :: CP.ParseSetting -> QT.Prover -> DTT.Signature -> DTT.Context -> [T.Text] -> IO ParseResult
+parseWithTypeCheck :: CP.ParseSetting -> (QT.ProofScope -> QT.Prover) -> DTT.Signature -> DTT.Context -> [T.Text] -> IO ParseResult
 parseWithTypeCheck ps prover signtr contxt txts = do
   discourseNodes <- sequentialParsing ps txts
   return $ sequentialTypeCheck ps prover signtr contxt discourseNodes
@@ -174,19 +174,20 @@ typeCheckOneSentence ps prover signtr contxt node =
         return tiDiagram
   in (signtr', tcQuery, tcDiagrams)
 
-sequentialTypeCheck :: CP.ParseSetting -> QT.Prover -> DTT.Signature -> DTT.Context -> Discourse -> ParseResult
+sequentialTypeCheck :: CP.ParseSetting -> (QT.ProofScope -> QT.Prover) -> DTT.Signature -> DTT.Context -> Discourse -> ParseResult
 sequentialTypeCheck _ _ _ [] [] = NoSentence     -- ^ Context is empty and no sentece is given 
 sequentialTypeCheck ps prover signtr (typ:contxt) [] = -- ^ Context is given and no more sentence (= All parse done)
+  let prover' = prover (CP.proofScope ps) in
   if CP.noInference ps
     then NoSentence
-    else let (psqPos, psqNeg)= buildPSQueries signtr contxt typ 
-             resultPos = takeNbest (CP.nProof ps) $ prover psqPos
-             resultNeg = takeNbest (CP.nProof ps) $ prover psqNeg
+    else let (psqPos, psqNeg)= buildPSQueries signtr contxt typ
+             resultPos = takeNbest (CP.nProof ps) $ prover' psqPos
+             resultNeg = takeNbest (CP.nProof ps) $ prover' psqNeg
          in InferenceResults (QueryAndDiagrams psqPos resultPos) (QueryAndDiagrams psqNeg resultNeg)
 sequentialTypeCheck ps prover signtr contxt ((text,nodes):rests) =
   SentenceAndParseTrees text $
     parallelM nodes $ \node ->
-      let (signtr', tcQuery, tcDiagrams) = typeCheckOneSentence ps prover signtr contxt node
+      let (signtr', tcQuery, tcDiagrams) = typeCheckOneSentence ps (prover QT.AllProof) signtr contxt node
       in ParseTreeAndFelicityChecks node signtr' tcQuery $
            parallelM tcDiagrams $ \tcDiagram ->
              let contxt' = (DTT.trm $ Tree.node tcDiagram):contxt

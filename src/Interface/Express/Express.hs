@@ -120,7 +120,7 @@ computeParsedTrees (NLI.SentenceAndParseTrees _ parseTrees) = do
   parsed <- forM (zip [0..] trees) $ \(i, NLI.ParseTreeAndFelicityChecks node signtr tcq tcResults) -> do
     setProgress (ParseProgress StageTypeChecking i total)
     (diagrams, queries) <- case (mProver, mps) of
-      (Just prover, Just ps) -> typeCheckRecordingQueries ps prover signtr tcq node
+      (Just prover, Just ps) -> typeCheckRecordingQueries ps (prover typeCheckScope) signtr tcq node
       _ -> (\ds -> (map fst ds, [])) <$> LT.toList tcResults
     hPutStrLn stderr $ "[Express] type checked " ++ show (i+1) ++ "/" ++ show total
     return (ParsedTree node tcq diagrams queries)
@@ -140,9 +140,22 @@ currentDiscourseNodesRef :: IORef (Maybe [SentenceProgress])
 currentDiscourseNodesRef = unsafePerformIO $ newIORef Nothing
 
 -- TypeCheck 設定・状態
+-- prover は ProofScope を受け取る前の形で持ち、型検査と含意の探索でそれぞれ ProofScope を渡して使う。
 {-# NOINLINE currentProverRef #-}
-currentProverRef :: IORef (Maybe QT.Prover)
+currentProverRef :: IORef (Maybe (QT.ProofScope -> QT.Prover))
 currentProverRef = unsafePerformIO $ newIORef Nothing
+
+-- | @AI-generated
+-- | The ProofScope for the type check: all proofs, so that every reading of an anaphora is kept.
+typeCheckScope :: QT.ProofScope
+typeCheckScope = QT.AllProof
+
+-- | @AI-generated
+-- | The ProofScope for the entailment search, given by CP.proofScope (--proofscope).
+-- | It is fixed within one run, so every entry of proofCacheRef is searched with the same scope.
+{-# NOINLINE currentProofScopeRef #-}
+currentProofScopeRef :: IORef QT.ProofScope
+currentProofScopeRef = unsafePerformIO $ newIORef QT.FirstProofOnly
 
 {-# NOINLINE currentBaseSignatureRef #-}
 currentBaseSignatureRef :: IORef DTT.Signature
@@ -351,7 +364,7 @@ data App = App
 
 -- parse mode 用: TypeCheck に用いる prover と設定を登録する。
 -- showExpress の前に登録すると、構文木ごとの TypeCheck の途中で prover に渡された ProofSearchQuery が記録される。
-setTypeCheckProver :: CP.ParseSetting -> QT.Prover -> IO ()
+setTypeCheckProver :: CP.ParseSetting -> (QT.ProofScope -> QT.Prover) -> IO ()
 setTypeCheckProver ps prover = do
   atomicWriteIORef currentProverRef (Just prover)
   setParseSetting ps
@@ -476,7 +489,7 @@ serveExpress mBrowser startPath = do
 
 -- | Express for an inference: the display setting, the browser, the ParseSetting and the prover
 -- | are given by the caller (lightblueMain)
-showExpressInference :: WE.DisplaySetting -> Maybe Browser -> CP.ParseSetting -> QT.Prover -> DTT.Signature -> DTT.Context -> [T.Text] -> IO ()
+showExpressInference :: WE.DisplaySetting -> Maybe Browser -> CP.ParseSetting -> (QT.ProofScope -> QT.Prover) -> DTT.Signature -> DTT.Context -> [T.Text] -> IO ()
 showExpressInference dsp mBrowser ps _prover _signtr _contxt sentences = do
   tid <- myThreadId
   atomicWriteIORef mainThreadIdRef (Just tid)
@@ -488,6 +501,7 @@ showExpressInference dsp mBrowser ps _prover _signtr _contxt sentences = do
   atomicWriteIORef currentBaseSignatureRef _signtr
   atomicWriteIORef currentBaseContextRef _contxt
   atomicWriteIORef currentNProofRef (CP.nProof ps)
+  atomicWriteIORef currentProofScopeRef (CP.proofScope ps)
 
   -- 逐次パース
   discourseLT <- NLI.sequentialParsing ps sentences
@@ -541,9 +555,12 @@ showExpressInference dsp mBrowser ps _prover _signtr _contxt sentences = do
                       baseSig <- readIORef currentBaseSignatureRef
                       baseCtx <- readIORef currentBaseContextRef
                       nProof  <- readIORef currentNProofRef
+                      scope   <- readIORef currentProofScopeRef
                       case mProver of
                         Nothing -> return ()
-                        Just prover -> do
+                        Just proverFor -> do
+                          let tcProver = proverFor typeCheckScope
+                              prover = proverFor scope
                           -- 各文の top-1 ノードを選択（score 降順）
                           let pickBest sp =
                                 case reverse (snNodes sp) of
@@ -558,7 +575,7 @@ showExpressInference dsp mBrowser ps _prover _signtr _contxt sentences = do
                               let build :: DTT.Signature -> DTT.Context -> [DTT.Preterm] -> [CCG.Node] -> IO (Maybe (DTT.Signature, DTT.Context, [DTT.Preterm]))
                                   build sigAcc ctxAcc used [] = return (Just (sigAcc, ctxAcc, used))
                                   build sigAcc ctxAcc used (n:ns) = do
-                                    let (sig', _, lts) = NLI.typeCheckOneSentence ps prover sigAcc ctxAcc n
+                                    let (sig', _, lts) = NLI.typeCheckOneSentence ps tcProver sigAcc ctxAcc n
                                     mu <- LT.uncons lts
                                     case mu of
                                       Nothing -> return Nothing
@@ -630,10 +647,13 @@ showExpressInference dsp mBrowser ps _prover _signtr _contxt sentences = do
     baseSig <- readIORef currentBaseSignatureRef
     baseCtx <- readIORef currentBaseContextRef
     nProof  <- readIORef currentNProofRef
+    scope   <- readIORef currentProofScopeRef
     kTop <- readIORef currentPrewarmTopKRef
     case mProver of
       Nothing -> return ()
-      Just prover -> do
+      Just proverFor -> do
+        let tcProver = proverFor typeCheckScope
+            prover = proverFor scope
         Just disc <- readIORef currentDiscourseNodesRef
         -- 各文で score 降順に top-k を選択
         let topNodesPerSentence :: [[CCG.Node]]
@@ -650,7 +670,7 @@ showExpressInference dsp mBrowser ps _prover _signtr _contxt sentences = do
                 else do
                   let nodesHere = topNodesPerSentence !! idx
                   mapM_ (\n -> do
-                           let (sig', _, lts) = NLI.typeCheckOneSentence ps prover sigAcc ctxAcc n
+                           let (sig', _, lts) = NLI.typeCheckOneSentence ps tcProver sigAcc ctxAcc n
                            diags <- LT.toList lts
                            mapM_ (\d -> do
                                    let ctx' = (DTT.trm (Tree.node d)) : ctxAcc
@@ -1174,7 +1194,7 @@ getProofSearchR = do
                     let n0 = selNodeIdx sel - 1
                     in (snNodes sp) !!? n0
           -- (the same signature as the one the prewarm builds through NLI.typeCheckOneSentence)
-          sigAccum = foldl (extendSignature ps prover) baseSig [ n | i <- [1..total], Just n <- [getNodeAt i] ]
+          sigAccum = foldl (extendSignature ps (prover typeCheckScope)) baseSig [ n | i <- [1..total], Just n <- [getNodeAt i] ]
           -- build context with last chosen term at head
           ctxAccum = foldl (\acc i ->
                                case M.lookup i selMap of
@@ -1416,7 +1436,9 @@ getProofStartR :: Handler Value
 getProofStartR = do
   mk <- lookupGetParam "kind"
   nProof <- liftIO $ readIORef currentNProofRef
-  mProver <- liftIO $ readIORef currentProverRef
+  -- the entailment search: give the prover the scope for inference
+  scope <- liftIO $ readIORef currentProofScopeRef
+  mProver <- liftIO $ fmap ($ scope) <$> readIORef currentProverRef
   case (mk, mProver) of
     (Just "pos", Just prover) -> do
       mpsq <- liftIO $ readIORef currentPSQPosRef
@@ -1538,12 +1560,13 @@ getInfTypecheckStartR = do
                 Nothing   -> atomicModifyIORef' currentTCStateRef (\m -> (M.insert key (TCFailed "bad node") m, ()))
                 Just node -> do
                   let prevSels = [ (i, s) | i <- [1..(sIdx-1)], Just s <- [M.lookup i selMap] ]
+                      tcProver = prover typeCheckScope
                       -- 直前までに選択された構文木の signature を、NLI.typeCheckOneSentence と同じ順に足す
-                      sigPrev = foldl (extendSignature ps prover) baseSig
+                      sigPrev = foldl (extendSignature ps tcProver) baseSig
                                   [ n | (i, s) <- prevSels, Just sp' <- [disc !!? (i-1)], Just n <- [snNodes sp' !!? (selNodeIdx s - 1)] ]
                       -- 直前までの選択からコンテキストを構築（NLI.sequentialTypeCheck と同じく、新しい文の項を先頭に置く）
                       ctxPrev = foldl (\acc (_, s) -> DTT.trm (Tree.node (selDiagram s)) : acc) baseCtx prevSels
-                      (_, _, lts) = NLI.typeCheckOneSentence ps prover sigPrev ctxPrev node
+                      (_, _, lts) = NLI.typeCheckOneSentence ps tcProver sigPrev ctxPrev node
                   diags <- LT.toList lts
                   atomicModifyIORef' currentTCStateRef (\m -> (M.insert key (TCDone diags) m, ()))
           _ -> atomicModifyIORef' currentTCStateRef (\m -> (M.insert key (TCFailed "no prover") m, ()))

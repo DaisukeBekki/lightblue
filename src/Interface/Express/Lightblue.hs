@@ -70,13 +70,13 @@ getTypeCheckQuery (NLI.InferenceResults _ _) = do
 defaultParseSetting' :: Int -> IO CP.ParseSetting
 defaultParseSetting' beam = do
   jpOptions <- PL.defaultJpOptions
-  return $ CP.ParseSetting jpOptions beam (-1) (-1) (-1) True Nothing True False
+  return $ CP.ParseSetting jpOptions beam (-1) (-1) QT.AllProof (-1) True Nothing True False
 
 
 defaultParseSettingForInference :: IO CP.ParseSetting
 defaultParseSettingForInference = do
   jpOptions <- PL.defaultJpOptions
-  return $ CP.ParseSetting jpOptions 24 1 1 5 True Nothing False False
+  return $ CP.ParseSetting jpOptions 24 1 1 QT.AllProof 5 True Nothing False False
 
 
 -- ParseSetting（無ければ既定値）と beam と sentence を用いて chart を得る
