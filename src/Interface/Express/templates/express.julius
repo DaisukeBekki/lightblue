@@ -454,6 +454,18 @@ function highlightSpanPreview(index) {
       setTimeout(run, 0);
     }
   });
+  // Re-run when content is inserted later: the inference page replaces each
+  // column (/inference/col) and inserts type check diagrams after the page load.
+  if (window.MutationObserver) {
+    let pending = false;
+    const mo = new MutationObserver(() => {
+      if (pending) return;
+      pending = true;
+      requestAnimationFrame(() => { pending = false; run(); });
+    });
+    const start = () => mo.observe(document.body, { childList: true, subtree: true });
+    if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
+  }
 })();
 
 // ===== Inference progress: partial refresh of each column until done =====
