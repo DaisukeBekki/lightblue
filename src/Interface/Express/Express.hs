@@ -699,10 +699,16 @@ getInferenceR = do
       defaultLayout $ do
         [whamlet|
           <div class="inference-container" #inference-view>
-            <div .inf-toggles>
-              <div .toggle-group>
-                <label for="cat-toggle" id="catbtn" class="toggle">cat
-                <label for="sem-toggle" id="sembtn" class="toggle">sem
+            <!-- The precompute status (filled by express.julius: initPrecomputeIndicator), the cat/sem toggles and the shutdown button in one bar -->
+            <div #inf-precompute-status .inf-precompute-status>
+              <span>
+                <span #inf-precompute-text>Precompute: starting...
+                <span #inf-outcome .ps-outcome .ps-outcome-pending style="margin-left: 6px;">Searching...
+              <span .inf-status-right>
+                <span .toggle-group>
+                  <label for="cat-toggle" id="catbtn" class="toggle">cat
+                  <label for="sem-toggle" id="sembtn" class="toggle">sem
+                <a href=@{ShutdownR} .btn-shutdown>終了
             <input type="checkbox" id="cat-toggle" :catChecked:checked/>
             <input type="checkbox" id="sem-toggle" :semChecked:checked/>
             <div #inference-grid>
