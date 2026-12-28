@@ -5,6 +5,18 @@
   gap: 12px
   padding: 12px
 
+/* cat/sem toggles: the columns are replaced every refresh, so hide by the root class */
+.inf-toggles
+  position: sticky
+  top: 0
+  z-index: 5
+  background: #f4f4f4
+  padding: 8px 12px
+#inference-view.hidden-cat .cathide
+  display: none
+#inference-view.hidden-sem .semhide
+  display: none
+
 .inf-controls
   padding: 8px 12px
   display: flex

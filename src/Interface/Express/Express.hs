@@ -692,10 +692,19 @@ getInferenceR = do
           nTotal = length discourse
           prefixFor :: Int -> TS.Text
           prefixFor i = if i == nTotal then "Hypothesis: " else TS.pack ("Premise" ++ show i ++ ": ")
+          -- checked = hidden (the same toggles as the parsing view)
+          catChecked = not (WE.showCat dsp)
+          semChecked = not (WE.showSem dsp)
       -- カラム表示: 各入力文を1カラムとして、その下に nparse 個の Node を表示
       defaultLayout $ do
         [whamlet|
-          <div class="inference-container">
+          <div class="inference-container" #inference-view>
+            <div .inf-toggles>
+              <div .toggle-group>
+                <label for="cat-toggle" id="catbtn" class="toggle">cat
+                <label for="sem-toggle" id="sembtn" class="toggle">sem
+            <input type="checkbox" id="cat-toggle" :catChecked:checked/>
+            <input type="checkbox" id="sem-toggle" :semChecked:checked/>
             <div #inference-grid>
               $forall (sidx, sp, nodesZ) <- enumeratedWithNodes
                 <div .inf-col data-sidx=#{sidx}>

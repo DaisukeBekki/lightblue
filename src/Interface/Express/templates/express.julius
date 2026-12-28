@@ -49,7 +49,7 @@ function initToggleButtons() {
   const semBtn = document.getElementById('sembtn');
   const lex = document.getElementById('lex-toggle');
   const lexBtn = document.getElementById('lexbtn');
-  const root = document.getElementById('parsing-view');
+  const root = document.getElementById('parsing-view') || document.getElementById('inference-view');
   const dbg = document.getElementById('toggle-debug');
   function applyVisibility() {
     const catHidden = !!(root && root.classList.contains('hidden-cat'));
