@@ -100,8 +100,7 @@ jumanDicList = [
     (JumanDic, "basic/Suffix.dic"),
     (JumanPP,  "dic/Special.dic"),
     (JumanDic, "basic/Special.dic"),
-    (JumanPP,  "dic/Onomatopoeia.dic"), -- Juman++にはないので注意
-    (JumanDic, "basic/Onomatopoeia.dic"),
+    (JumanDic, "basic/Onomatopoeia.dic"), -- Juman++にはないので注意
     --"dic/Noun.suusi.dic",
     --"dic/Postp.dic"   のエントリは MyLexicon.hs で別途定義
     --"dic/Assert.dic"  は不要
