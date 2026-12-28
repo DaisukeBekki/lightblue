@@ -198,6 +198,8 @@
   transform: translateY(-2px);
 /* The box shows the current state: checked = shown, unchecked = hidden */
 .toggle.active
+  background: #00509e;
+  color: #ffffff;
   border-color: #00509e;
 .toggle:not(.active)
   background: #ffffff;
