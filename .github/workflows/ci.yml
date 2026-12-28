@@ -51,3 +51,6 @@ jobs:
 
       - name: Test (waniSigmaForward)
         run: stack test lightblue:test:waniSigmaForward
+
+      - name: Test (jumanDictionary)
+        run: stack test lightblue:test:jumanDictionary
