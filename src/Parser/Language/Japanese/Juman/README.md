@@ -43,6 +43,10 @@ headword, score, part of speech, representative form, reading, source file, case
 哀願	100	名詞:サ変名詞	哀願	あいがん	ContentW	ガニト#ガニ
 ```
 
+The lines are sorted by the headword, compared as UTF-8 bytes; the entries of the
+same headword are in the order of `jumanDicList` (`ParseJumanDic.hs`).
+No entry has an empty headword.
+
 When the two data sets have the same entry (the same headword, part of speech,
 representative form and reading), the first one in `jumanDicList`
 (`ParseJumanDic.hs`) is kept.

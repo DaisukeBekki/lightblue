@@ -18,6 +18,7 @@ import qualified Data.List as L          --base
 import qualified Data.Maybe as Maybe     --base
 import qualified Data.Text as T          --text
 import qualified Data.Text.IO as T       --text
+import qualified Data.Text.Encoding as E --text
 import qualified System.IO as S          --base
 import qualified Data.Time as Time       --time
 import Parser.Language.Japanese.Juman.ParseJumanDic (JumanWordContainer(..),jumanDicList,jumanDicPath,dicSourceName,parseJumanFile)
@@ -30,6 +31,11 @@ import Parser.Language.Japanese.Juman.ParseJumanDic (JumanWordContainer(..),juma
 --
 -- Two entries are the same when their headword, part of speech, representative form
 -- and reading agree; only the first of them is written.
+-- An entry whose headword is empty (the stem of する) is not written.
+--
+-- The entries are written sorted by their headword, compared as UTF-8 bytes,
+-- so that lightblue can find the entries of a headword by a binary search.
+-- The entries of the same headword are in the order of 'jumanDicList'.
 buildJumanLexicon :: FilePath    -- ^ The case frames, as written by buildCaseFrame
                      -> FilePath -- ^ The directory of JumanPP (jumanpp-dic-20160401)
                      -> FilePath -- ^ The directory of JumanDic
@@ -39,10 +45,12 @@ buildJumanLexicon caseFrameFilePath jumanppDir jumanDir = do
   caseFrames <- (caseFrameMap . T.lines) <$> T.readFile caseFrameFilePath
   S.hPutStrLn S.stderr $ "Case frames loaded: " ++ show (M.size caseFrames) ++ " keys.\nParsing Juman dictionary..."
   seen <- newIORef Set.empty
+  entries <- newIORef []  -- the entries to write, the last one first
   forM_ jumanDicList $ \dic@(_,relPath) -> do
     jwcs <- parseJumanFile $ jumanDicPath jumanppDir jumanDir dic
     written <- newIORef (0::Int)
     duplicates <- newIORef (0::Int)
+    empties <- newIORef (0::Int)
     errors <- newIORef (0::Int)
     forM_ jwcs $ \jwc -> do
       case jwc of
@@ -51,20 +59,26 @@ buildJumanLexicon caseFrameFilePath jumanppDir jumanDir = do
       forM_ (encodeJWC caseFrames (dicSourceName relPath) jwc) $ \entry -> do
         let key = entryKey entry
         keys <- readIORef seen
-        if key `Set.member` keys
-          then modifyIORef' duplicates (+1)
-          else do
-            writeIORef seen $! Set.insert key keys
-            modifyIORef' written (+1)
-            T.putStrLn entry
+        case () of
+          _ | T.null (headwordOf entry) -> modifyIORef' empties (+1)
+            | key `Set.member` keys -> modifyIORef' duplicates (+1)
+            | otherwise -> do
+                writeIORef seen $! Set.insert key keys
+                modifyIORef' written (+1)
+                modifyIORef' entries (entry:)
     w <- readIORef written
     d <- readIORef duplicates
+    m <- readIORef empties
     e <- readIORef errors
     S.hPutStrLn S.stderr $ "  " ++ relPath ++ ": " ++ show w ++ " entries written, "
-                           ++ show d ++ " duplicates dropped, " ++ show e ++ " lines not parsed"
+                           ++ show d ++ " duplicates dropped, " ++ show m ++ " with an empty headword dropped, "
+                           ++ show e ++ " lines not parsed"
     unless (e == 0) $ forM_ [(err,line) | ParseError err line <- jwcs] $ \(err,line) -> do
       S.hPutStrLn S.stderr $ "    " ++ concatMap (\ch -> if ch == '\n' then " " else [ch]) err
       T.hPutStrLn S.stderr $ T.append "    " line
+  -- L.sortOn is stable, so the entries of the same headword stay in the order they were read
+  sorted <- (L.sortOn (E.encodeUtf8 . headwordOf) . reverse) <$> readIORef entries
+  mapM_ T.putStrLn sorted
   stop <- Time.getCurrentTime
   let time = Time.diffUTCTime stop start
   S.hPutStrLn S.stderr $ "\nTotal Execution Time (buildJumanLexicon): " ++ show time
@@ -77,6 +91,12 @@ entryKey :: T.Text -> T.Text
 entryKey entry = case T.split (=='\t') entry of
   (midashigo:_:pos:daihyo:yomi:_) -> T.intercalate "\t" [midashigo,pos,daihyo,yomi]
   _ -> entry
+
+-- | @AI-generated
+--
+-- The headword of an entry (a line of Juman.dic): its first column.
+headwordOf :: T.Text -> T.Text
+headwordOf = T.takeWhile (/= '\t')
 
 -- | @AI-generated
 --
