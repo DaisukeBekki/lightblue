@@ -110,4 +110,4 @@ Changes since 0.5.0.0 (2025-12-15).
 
 ### Contributors
 
-@DaisukeBekki, @hinarid, @miyagawananako, @kohapizza, @hono-mame, @morning85
+@DaisukeBekki, @hinarid, @morning85, @miyagawananako, @kohapizza, @hono-mame
