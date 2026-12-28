@@ -85,7 +85,7 @@ data ProofScope = AllProof | FirstProofOnly deriving (Eq, Show)
 
 data ProofSearchSetting = ProofSearchSetting {
   maxDepth :: Maybe Int
-  , maxTime :: Maybe Int
+  , maxTime :: Maybe Int   -- Default = Just 3000 (in milliseconds)
   , logicSystem :: Maybe LogicSystem
   , debugDepth :: Int      -- Default = -1
   , enableEquality :: Bool -- Default = True
@@ -97,7 +97,7 @@ data ProofSearchSetting = ProofSearchSetting {
   } -- deriving (Eq, Show)
 
 defaultProofSearchSetting :: ProofSearchSetting
-defaultProofSearchSetting = ProofSearchSetting Nothing Nothing (Just Intuitionistic) (-1) True False False Nothing False
+defaultProofSearchSetting = ProofSearchSetting Nothing (Just 3000) (Just Intuitionistic) (-1) True False False Nothing False
 
 type Prover = DTTdB.ProofSearchQuery -> ListT IO DTTProofDiagram
 
