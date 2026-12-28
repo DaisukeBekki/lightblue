@@ -196,19 +196,19 @@
   -webkit-tap-highlight-color: transparent;
 .toggle:hover
   transform: translateY(-2px);
+/* The box shows the current state: checked = shown, unchecked = hidden */
 .toggle.active
-  background: #00509e;
-  color: #ffffff;
   border-color: #00509e;
-  box-shadow: 0 6px 14px rgba(0,0,0,0.2);
-.toggle:not(.active)::after
-  content: " ON";
-  margin-left: 6px;
-  font-weight: 800;
-  color: #0a7f2e;
-.toggle::after
-  content: " OFF";
-  color: #a10e2a;
+.toggle:not(.active)
+  background: #ffffff;
+  color: #9e9e9e;
+  border-color: #e0e0e0;
+.toggle::before
+  content: "☑";
+  margin-right: 6px;
+  font-size: 1.1em;
+.toggle:not(.active)::before
+  content: "☐";
 
 /* Syntactic Structures */
 .tab-node-content
