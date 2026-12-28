@@ -475,11 +475,11 @@ myLexicon = concat $ [
   mylex ["だろう","であろう","だろ"] "(357)" (S [SF 1 anyPos, F[Pre], SF 2 [P,M],F[M],F[M],F[M],F[M]] `BS` S [SF 1 anyPos, F[Term,NStem], SF 2 [P,M],F[M],F[P,M],F[M],F[M]]) (modalSR "＃ダロウ"), -- ここから作業再開 (3/8)
   mylex ["でしょう","でしょ"] "(357)" (S [SF 1 anyPos, F[Pre], SF 2 [P,M],F[P],F[M],F[M],F[M]] `BS` S [SF 1 anyPos, F[Term,NStem], SF 2 [P,M],F[P,M],F[P,M],F[M],F[M]]) (modalSR "＃ダロウ"),
   mylex ["まい"] "(359a)" (S [SF 1 verb, F[Pre], F[M],SF 2 [P,M],F[P],F[M],F[M]] `BS` S [SF 1 verb, F[Term], F[M],SF 2 [P,M],F[M],F[M],F[M]])
-                         ((Lam (Lam (App (Con "＃ダロウ") (Not (App (Var 1) (Var 0)))))),[]),
+                         ((Lam (Lam (App (Con "＃ダロウ") (dNot (App (Var 1) (Var 0)))))),[]),
   mylex ["まい"] "(359b)" (S [SF 1 [V1,VK,VS,VSN,VZ], F[Pre], F[M],SF 2 [P,M],F[P],F[M],F[M]] `BS` S [SF 1 [V1,VK,VS,VSN,VZ], F[Neg], F[M],SF 2 [P,M],F[M],F[M],F[M]])
-                         ((Lam (Lam (App (Con "＃ダロウ") (Not (App (Var 1) (Var 0)))))),[]),
+                         ((Lam (Lam (App (Con "＃ダロウ") (dNot (App (Var 1) (Var 0)))))),[]),
   mylex ["まい"] "(359c)" (S [SF 1 [VS,VSN,VZ], F[Pre], F[M],SF 2 [P,M],F[P],F[M],F[M]] `BS` S [SF 1 [VS,VSN,VZ], F[Term], F[M],SF 2 [P,M],F[M],F[M],F[M]])
-                         ((Lam (Lam (App (Con "＃ダロウ") (Not (App (Var 1) (Var 0)))))),[]),
+                         ((Lam (Lam (App (Con "＃ダロウ") (dNot (App (Var 1) (Var 0)))))),[]),
   -- 動詞テ形
   mylex ["て"] "(369)" (S [SF 1 verb, F[TeForm], F[M],SF 2 [P,M],F[M],F[M],F[M]] `BS` S [SF 1 verb, F[EuphT], F[M],SF 2 [P,M],F[M],F[M],F[M]]) (id,[]),
   mylex ["で"] "(370)" (S ([SF 1 verb, F[TeForm]]++m5) `BS` S ([SF 1 verb, F[EuphD]]++m5)) (id,[]),
@@ -657,7 +657,7 @@ myLexicon = concat $ [
   mylex ["ばかり","ばっかり","ばっか"] "new" (defS [Nda] [NStem] `BS` S [F anyPos,F[Attr],F[P,M],F[M],F[M],F[M],F[M]]) (modalSR "＃バカリダ"),
   -- 照応代名詞
   mylex ["これ","それ","あれ","どれ"] "new" (T True 1 modifiableS `SL` (T True 1 modifiableS `BS` NP [F[Nc]])) 
-        ((Lam (App (Var 0) (Proj Fst (Asp (Sigma Entity (Not (App (Con "＃有生") (Var 0)))))))), [("＃有生", DTT.Pi DTT.Entity DTT.Type)]),
+        ((Lam (App (Var 0) (Proj Fst (Asp (Sigma Entity (dNot (App (Con "＃有生") (Var 0)))))))), [("＃有生", DTT.Pi DTT.Entity DTT.Type)]),
   mylex ["ここ","そこ","あそこ","どこ"] "(586)" (T True 1 modifiableS `SL` (T True 1 modifiableS `BS` NP [F[Nc]])) 
         ((Lam (App (Var 0) (Proj Fst (Asp (Sigma Entity (App (Con "＃場所") (Var 0))))))), [("＃場所", DTT.Pi DTT.Entity DTT.Type)]),
   mylex ["この","その","あの","どの"] "(589)" ((T True 1 modifiableS `SL` (T True 1 modifiableS `BS` NP [F[Nc]])) `SL` N)
