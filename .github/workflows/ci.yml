@@ -22,11 +22,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # hexpat binds to the C library expat, which the macOS SDK already provides.
-      - name: Install system dependencies
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libexpat1-dev
-
       # GHC links against the Command Line Tools SDK, which the default Xcode's older ld cannot read.
       # Remove once https://github.com/actions/runner-images/issues/14940 is fixed.
       - name: Use the Command Line Tools toolchain
@@ -51,8 +46,6 @@ jobs:
       - name: Build (incl. test suites)
         run: stack build --test --no-run-tests
 
-      # testJumanDicSettings is an environment check (it needs config.yaml and the local
-      # JUMAN / Kyoto case frame files, which are not in the repository), so it does not run here.
       - name: Test (typeCheck)
         run: stack test lightblue:test:typeCheck
 
